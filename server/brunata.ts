@@ -117,7 +117,13 @@ export async function readBrunata(db: DB, credentials: { username: string; passw
     const location = new URL(submitted.headers.get('location') || '/', origin);
     await submitted.body?.cancel();
     if (submitted.status !== 302 || location.origin !== origin || !/^\/(?:legacy\/)?Nutzer\/Nutzeinheiten\/?$/i.test(location.pathname)) throw new PortalError('portal_login_rejected', true);
-    response = await request(`${area}Index`);
+    // The public SPA loads before the legacy resident landing page initializes chart access.
+    if (!location.pathname.startsWith('/legacy/')) await page(location.href);
+    const landing = await request('/legacy/Nutzer/Nutzeinheiten');
+    const resident = new URL(landing.headers.get('location') || '/', origin);
+    await landing.body?.cancel();
+    if (landing.status !== 302 || resident.origin !== origin || resident.pathname.toLowerCase() !== `${area}Index`.toLowerCase()) throw new PortalError('portal_resident_access_failed', true);
+    response = await request(resident.href);
   }
   if (!response.ok) { await response.body?.cancel(); throw new PortalError('portal_overview_unavailable'); }
   const overview = await limitedText(response);

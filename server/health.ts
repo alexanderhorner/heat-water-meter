@@ -1,18 +1,22 @@
 import { get } from 'node:http';
 
-const host = new URL(process.env.METER_ORIGIN ?? 'http://localhost:8082').host;
+const origin = new URL(process.env.METER_ORIGIN ?? 'http://localhost:8082');
+const edge = process.argv.includes('--edge');
 const port = process.env.PORT ?? '8082';
 try {
-  const status = await new Promise<number>((resolve, reject) => {
-    const request = get({ host: '127.0.0.1', port, path: '/api/health', headers: { Host: host }, timeout: 3500 }, (response) => {
+  if (edge) {
+    const response = await fetch(new URL('/api/health', origin), { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    if (!response.ok || (await response.json()).ok !== true) throw new Error('edge health check failed');
+  } else await new Promise<void>((resolve, reject) => {
+    const request = get({ host: '127.0.0.1', port, path: '/api/health', headers: { Host: origin.host }, timeout: 3500 }, (response) => {
       response.resume();
-      resolve(response.statusCode ?? 0);
+      if (response.statusCode === 200) resolve();
+      else reject(new Error('not ready'));
     });
     request.on('timeout', () => request.destroy());
     request.on('error', reject);
   });
-  if (status !== 200) throw new Error('not ready');
 } catch {
-  console.error('Heat & Water readiness, worker heartbeat, or free-space check failed.');
+  console.error(edge ? 'Heat & Water public HTTPS check failed.' : 'Heat & Water readiness, worker heartbeat, or free-space check failed.');
   process.exitCode = 1;
 }

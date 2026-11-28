@@ -6,6 +6,7 @@ Type=oneshot
 EnvironmentFile=/etc/heat-water-meter/app.env
 WorkingDirectory=/opt/heat-water-meter/current
 ExecStart=/opt/heat-water-meter/node server/health.ts
+ExecStartPost=-/opt/heat-water-meter/node server/health.ts --edge
 DynamicUser=yes
 NoNewPrivileges=yes
 PrivateTmp=yes

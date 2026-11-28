@@ -13,6 +13,7 @@ const issues: Record<string, string> = {
   portal_mediums_changed: 'The portal’s available meter categories changed unexpectedly.',
   portal_login_challenge: 'BRUNATA asked for a login challenge. Collection is paused for owner review.',
   portal_login_rejected: 'BRUNATA rejected sign-in. Collection is paused for owner review.',
+  portal_resident_access_failed: 'The BRUNATA resident landing page no longer opens usage data. Collection is paused for owner review.',
   portal_access_blocked: 'BRUNATA blocked access. Collection is paused for owner review.',
   portal_rate_limit: 'BRUNATA requested a slower polling rate. Collection is temporarily paused.',
   portal_unavailable: 'BRUNATA returned a service error.',
@@ -53,6 +54,7 @@ async function synchronize(db: DB, credentials: NonNullable<ReturnType<typeof pr
       const localMonth = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', timeZone: 'Europe/Berlin' }).format(now);
       if (latest && latest < monthBefore(localMonth, 2)) addNotice(db, { id: `stale:${latest}`, createdAt: now, kind: 'sync', title: 'BRUNATA data is stale', body: `The portal is reachable. Its latest published reading is for ${latest}.` });
       db.prepare("UPDATE sync_runs SET status='ok',finished=?,changes=? WHERE id=?").run(now, changed.filter((row) => row.role === 'usage').length, run);
+      if (getSetting(db, 'sync_issue')) addNotice(db, { id: `recovered:${run}`, createdAt: now, kind: 'sync', title: 'BRUNATA sync recovered', body: 'The latest scheduled portal check completed successfully.' });
       setSetting(db, 'next_sync', String(now + interval));
       setSetting(db, 'sync_failures', '0');
       setSetting(db, 'sync_issue', '');

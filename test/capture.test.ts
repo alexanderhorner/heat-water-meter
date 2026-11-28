@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chartReadings, decodeCharts } from '../server/brunata.ts';
+import { chartReadings, decodeCharts, readBrunata } from '../server/brunata.ts';
 import { openDatabase, saveCapture, transaction } from '../server/db.ts';
 import { anomalies, reportWindows, runReports } from '../server/report.ts';
 import type { Reading } from '../src/model.ts';
@@ -51,4 +51,39 @@ test('alerts use actual readings, with a seasonal heat baseline and idempotent r
   assert.deepEqual(notices.map((notice) => notice.kind), ['anomaly', 'monthly', 'weekly']);
   assert.match(String(notices[0].body), /100% above/);
   assert.match(String(notices[1].body), /Heating 100 kWh/);
+});
+
+
+test('BRUNATA login visits the resident landing page before requesting usage charts', async (t) => {
+  using db = openDatabase(':memory:');
+  const chart = `<main id="nutzer-index"><div data-medium="Heizung">${chartHTML}</div></main>`;
+  const paths = [
+    '/legacy/Uvi/Nutzer/Index',
+    '/legacy/login?returnUrl=/dashboard',
+    '/legacy/Account/Login',
+    '/Nutzer/Nutzeinheiten',
+    '/legacy/Nutzer/Nutzeinheiten',
+    '/legacy/Uvi/Nutzer/Index',
+    '/legacy/Uvi/Nutzer/MonthCompare?mediumType=Heizung',
+    '/legacy/Uvi/Nutzer/LiegenschaftCompare?mediumType=Heizung',
+  ];
+  const responses = [
+    new Response(null, { status: 302, headers: { Location: '/legacy/Account/Login' } }),
+    new Response('<div id="authentication" faildattempts="0"><input name="__RequestVerificationToken" value="synthetic"></div>'),
+    new Response(null, { status: 302, headers: { Location: '/Nutzer/Nutzeinheiten' } }),
+    new Response('<div id="spa"></div>'),
+    new Response(null, { status: 302, headers: { Location: '/legacy/Uvi/Nutzer/Index' } }),
+    new Response(chart),
+    new Response(chart),
+    new Response(chart),
+  ];
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    assert.equal(url.origin, 'https://online.brunata-koeln.de');
+    assert.equal(url.pathname + url.search, paths[calls]);
+    return responses[calls++];
+  });
+  const capture = await readBrunata(db, { username: 'synthetic', password: 'synthetic' });
+  assert.equal(calls, paths.length);
+  assert.equal(capture.readings.filter((row) => row.role === 'usage').length, 1);
 });

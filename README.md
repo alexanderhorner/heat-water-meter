@@ -26,7 +26,7 @@ sudo -u heat-water-meter env METER_DATA_DIR=/var/lib/heat-water-meter \
   /opt/heat-water-meter/node /opt/heat-water-meter/current/server/admin.ts setup-code
 ```
 
-The health timer records readiness, worker heartbeat and available space failures in the systemd journal. Use `journalctl -u heat-water-meter -u heat-water-meter-health -u heat-water-meter-backup` to investigate. After addressing a paused account connection, run the enrollment command with `resume` in place of `setup-code`. The worker starts the next check within a minute.
+The health timer records readiness, worker heartbeat, available space and public HTTPS failures in the systemd journal. Use `journalctl -u heat-water-meter -u heat-water-meter-health -u heat-water-meter-backup` to investigate. After addressing a paused account connection, run the enrollment command with `resume` in place of `setup-code`. The worker starts the next check within a minute.
 
 Database backups go to `/var/lib/heat-water-meter/backup-*.sqlite` and rotate after seven copies. They contain private data and authentication state. Keep an encrypted copy off the VPS if you need recovery from VPS loss. The app keeps archived values available when the source is offline.
 
