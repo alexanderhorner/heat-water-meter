@@ -115,3 +115,11 @@ th, td { padding: 8px; font-size: .9rem; }
   .metric h2,.metric-value { margin:0; }
   .metric-note { grid-column:2 / -1; }
 }
+.insights small,.bill-fields small { display:block; color:var(--muted); font-size:.79rem; font-weight:400; margin-top:4px; }
+.insights .section-header { margin-top:22px; }
+.billing > p,.insights > p { color:var(--muted); margin:8px 0 14px; }
+.bill-fields { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr)); align-items:start; }
+.bill-fields label { display:grid; gap:6px; }
+.bill-result { margin:18px 0 10px; padding:14px; background:#193540; border-radius:8px; }
+.bill-result strong { font-size:1.15rem; }
+.bill-result p { margin-top:4px; }

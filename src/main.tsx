@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import type { Dashboard, Reading } from './model.ts';
+import { Billing, Insights } from './Insights.tsx';
 import './styles.css';
 
 const amount = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
@@ -157,7 +158,7 @@ function Overview({ dashboard, go }: { dashboard: Dashboard; go: (view: View) =>
     const previous = values.find((r) => r.period < (row?.period ?? '') && row && seriesIdentity(r) === seriesIdentity(row));
     const change = row && previous && previous.value > 0 ? Math.round((row.value / previous.value - 1) * 100) : undefined;
     return <section className="panel metric" key={metric}><span className={`icon-tile ${metric === 'heat' ? 'amber' : 'aqua'}`}><Icon name={icon} /></span><h2>{label}</h2><p className="metric-value">{row ? amount.format(row.value) : '—'}{row && <small>{row.unit}</small>}</p><p className="metric-note">{row ? fmtMonth(row.period) + (change !== undefined ? ` · ${change > 0 ? '+' : ''}${change}% vs ${fmtMonth(previous!.period)}` : '') : dashboard.sync.lastSuccess ? 'Unavailable from BRUNATA' : 'Awaiting first sync'}</p></section>;
-  })}</div><Chart data={readings} /><ReadingExplorer data={readings} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
+  })}</div><Insights data={readings} /><Billing key={scope?.id} scope={scope?.id ?? 'home'} data={readings} /><Chart data={readings} /><ReadingExplorer data={readings} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
 }
 
 function Activity({ dashboard }: { dashboard: Dashboard }) {
