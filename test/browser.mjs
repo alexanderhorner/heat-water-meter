@@ -36,7 +36,11 @@ try {
  await page.getByLabel('Time range').selectOption('all');
  assert.match(await page.locator('.legend').innerText(), /BRUNATA estimates/);
  await page.getByText('View values').click();
- await page.getByRole('cell',{name:'85 kWh'}).waitFor();
+ await page.locator('.chart').getByRole('cell',{name:'85 kWh'}).waitFor();
+ assert.match(await page.locator('.range-stats').innerText(), /78.5 kWh/);
+ assert.equal(await page.getByLabel('Reading month').inputValue(), '2026-10');
+ await page.getByLabel('Reading month').selectOption('2026-11');
+ assert.deepEqual(await page.locator('.explorer tbody td').allTextContents(), ['—', '96 kWh', '—']);
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);

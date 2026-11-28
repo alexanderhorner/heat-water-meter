@@ -95,3 +95,23 @@ th, td { padding: 8px; font-size: .9rem; }
 @media (max-width: 920px) { .shell { grid-template-columns: 180px minmax(0,1fr); } .shell aside { padding-inline: 12px; } .metric { padding: 16px; } }
 @media (max-width: 680px) { .shell { display: block; } .shell aside { position: sticky; height: auto; z-index: 1; padding: 12px 16px 8px; border-right: 0; border-bottom: 1px solid var(--border); } aside nav { display: flex; gap: 3px; margin-top: 9px; } aside nav button { padding: 7px 10px; } .private { display: none; } .workspace { padding: 23px 15px 42px; } .page-heading { align-items: flex-start; gap: 7px; flex-wrap: wrap; margin-bottom: 17px; } .chart .section-header { align-items: flex-start; flex-direction: column; gap: 8px; } .metric { padding: 12px; } .metrics { gap: 7px; } .metric-value small { margin-left: 4px; } .metric-note { font-size: .76rem; } .chart { padding: 13px; } .source { padding: 11px; } .plot svg { min-width: 360px; } .plot { overflow-x: auto; } }
 @media (max-width: 380px) { .metrics { grid-template-columns: 1fr 1fr; } .source { flex-wrap: wrap; } }
+.range-stats { display:flex; flex-wrap:wrap; gap:18px 36px; margin:20px 0 0; padding:14px 0; border-block:1px solid var(--border); }
+.range-stats dt, .explorer label { color:var(--muted); font-size:.82rem; }
+.range-stats dd { margin:4px 0 0; font-weight:650; font-variant-numeric:tabular-nums; }
+.range-stats small { display:block; font-weight:400; color:var(--muted); }
+.explorer { padding:22px; margin-bottom:17px; }
+.explorer label { display:grid; gap:4px; }
+.explorer td { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.explorer thead th { color:var(--muted); font-size:.78rem; text-align:right; }
+.explorer th:first-child { text-align:left; }
+.explorer .metric-note { margin-top:12px; }
+@media (max-width:680px) {
+  .explorer { padding:14px; }
+  .explorer .section-header { align-items:flex-start; flex-wrap:wrap; }
+  .range-stats { gap:12px 18px; }
+  .metrics { grid-template-columns:1fr; }
+  .metric { display:grid; grid-template-columns:38px 1fr auto; gap:4px 12px; align-items:center; }
+  .metric .icon-tile { grid-row:span 2; }
+  .metric h2,.metric-value { margin:0; }
+  .metric-note { grid-column:2 / -1; }
+}
