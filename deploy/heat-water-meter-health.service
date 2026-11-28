@@ -1,0 +1,15 @@
+[Unit]
+Description=Check Heat & Water process and worker heartbeat
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/heat-water-meter/app.env
+WorkingDirectory=/opt/heat-water-meter/current
+ExecStart=/opt/heat-water-meter/node server/health.ts
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=

@@ -1,0 +1,110 @@
+import Fastify from 'fastify';
+import cookies from '@fastify/cookie';
+import staticFiles from '@fastify/static';
+import rateLimit from '@fastify/rate-limit';
+import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { existsSync, statfsSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { z } from 'zod';
+import { authRoutes } from './auth.ts';
+import { allReadings, getSetting, openDatabase, transaction } from './db.ts';
+import { pushKeys, subscriptionSchema } from './push.ts';
+import { dataDir, databasePath } from './settings.ts';
+import { startWorker, syncState } from './sync.ts';
+import type { Dashboard, Notice } from '../src/model.ts';
+
+process.umask(0o077);
+const port = z.coerce.number().int().min(1024).max(65535).parse(process.env.PORT ?? 8082);
+const url = new URL(process.env.METER_ORIGIN ?? `http://localhost:${port}`);
+if (url.href !== `${url.origin}/` || (url.protocol !== 'https:' && url.href !== `http://localhost:${port}/`)) throw new Error('METER_ORIGIN must be an HTTPS origin (or the local development URL).');
+const origin = url.origin;
+const db = openDatabase(databasePath);
+const app = Fastify({ logger: false, bodyLimit: 32 * 1024, requestTimeout: 15_000 });
+await app.register(cookies);
+await app.register(rateLimit, { global: false });
+app.addHook('onRequest', async (request, reply) => {
+  if (request.headers.host !== url.host) return reply.code(421).send({ error: 'Use the configured site address.' });
+  reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; worker-src 'self'");
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('Referrer-Policy', 'no-referrer');
+  reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (!request.url.startsWith('/assets/')) reply.header('Cache-Control', 'no-store');
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && request.headers.origin !== origin) return reply.code(403).send({ error: 'This request must come from Heat & Water.' });
+});
+app.setErrorHandler((error, _request, reply) => {
+  const status = (error as { statusCode?: number }).statusCode ?? 500;
+  if (status >= 500) console.error('HTTP request failed.');
+  return reply.code(status).send({ error: status >= 500 ? 'The server could not complete this request.' : status === 429 ? 'Too many requests. Try again shortly.' : 'Invalid request.' });
+});
+
+const owner = authRoutes(app, db, origin);
+const privateRoute = { preHandler: owner };
+app.get('/api/health', async (_request, reply) => {
+  const disk = statfsSync(dataDir);
+  const heartbeat = Number(getSetting(db, 'worker_heartbeat') ?? 0);
+  const ok = Date.now() - heartbeat < 10 * 60_000 && disk.bavail * disk.bsize >= 96 * 1024 * 1024;
+  return reply.code(ok ? 200 : 503).send({ ok });
+});
+app.get('/api/dashboard', privateRoute, async (): Promise<Dashboard> => {
+  const readings = allReadings(db);
+  const key = (r: typeof readings[number]) => [r.scope, r.series.replace(/:estimate$/, ''), r.period, r.unit].join('\0');
+  const published = new Set(readings.filter((r) => r.role !== 'estimate').map(key));
+  return {
+    readings: readings.filter((r) => r.role !== 'estimate' || !published.has(key(r))),
+    notices: db.prepare('SELECT id,created_at AS createdAt,kind,title,body FROM notices ORDER BY created_at DESC LIMIT 60').all() as unknown as Notice[],
+    scopes: db.prepare('SELECT id,label FROM scopes ORDER BY label').all() as Dashboard['scopes'],
+    sync: syncState(db),
+    pushKey: pushKeys(db).publicKey,
+  };
+});
+app.get('/api/export', privateRoute, async (_request, reply) => {
+  const snapshots = db.prepare('SELECT source,first_seen AS firstSeen,last_seen AS lastSeen,content FROM snapshots ORDER BY id').all().map((row) => ({ source: row.source, firstSeen: row.firstSeen, lastSeen: row.lastSeen, chart: gunzipSync(row.content as Uint8Array).toString('utf8') }));
+  return reply.header('Content-Disposition', 'attachment; filename="heat-water-archive.json"').send({ readings: allReadings(db), snapshots });
+});
+app.post('/api/push', privateRoute, async (request, reply) => {
+  const parsed = subscriptionSchema.safeParse(request.body);
+  if (!parsed.success) return reply.code(400).send({ error: 'This browser’s notification subscription is unsupported.' });
+  const exists = db.prepare('SELECT 1 FROM subscriptions WHERE endpoint=?').get(parsed.data.endpoint);
+  if (!exists && Number(db.prepare('SELECT count(*) AS n FROM subscriptions').get()?.n ?? 0) >= 16) return reply.code(409).send({ error: 'The notification device limit has been reached.' });
+  db.prepare('INSERT INTO subscriptions VALUES(?,?) ON CONFLICT(endpoint) DO UPDATE SET subscription=excluded.subscription').run(parsed.data.endpoint, JSON.stringify(parsed.data));
+  return { ok: true };
+});
+app.delete('/api/push', privateRoute, async (request, reply) => {
+  const parsed = z.object({ endpoint: z.string().max(2048) }).safeParse(request.body);
+  if (!parsed.success) return reply.code(400).send({ error: 'Invalid notification subscription.' });
+  db.prepare('DELETE FROM subscriptions WHERE endpoint=?').run(parsed.data.endpoint);
+  return { ok: true };
+});
+
+app.post('/api/push/test', { ...privateRoute, config: { rateLimit: { max: 3, timeWindow: '1 minute' } } }, async (request, reply) => {
+  const parsed = z.object({ endpoint: z.string().max(2048) }).safeParse(request.body);
+  if (!parsed.success || !db.prepare('SELECT 1 FROM subscriptions WHERE endpoint=?').get(parsed.data.endpoint)) return reply.code(400).send({ error: 'Enable notifications on this device first.' });
+  const id = `test:${randomUUID()}`;
+  const now = Date.now();
+  transaction(db, () => {
+    db.prepare("INSERT INTO notices VALUES(?,?,'sync','Test notification','Web Push is configured for this device.')").run(id, now);
+    db.prepare('INSERT INTO deliveries (notice,endpoint,next_attempt) VALUES(?,?,?)').run(id, parsed.data.endpoint, now);
+  });
+  return { ok: true };
+});
+
+const dist = resolve('dist');
+if (!existsSync(dist)) throw new Error('Build the frontend before starting the server.');
+await app.register(staticFiles, { root: dist, cacheControl: false, index: false, wildcard: false });
+app.get('/', async (_request, reply) => reply.sendFile('index.html'));
+app.addHook('onSend', async (request, reply, payload) => {
+  if (request.url.startsWith('/assets/') && reply.statusCode === 200) reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+  return payload;
+});
+app.setNotFoundHandler(async (_request, reply) => reply.code(404).send({ error: 'Page not found.' }));
+const stop = startWorker(db, origin.startsWith('https://') ? origin : 'mailto:admin@example.invalid');
+await app.listen({ host: '127.0.0.1', port });
+let closing = false;
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, async () => {
+  if (closing) return;
+  closing = true;
+  await app.close();
+  await stop();
+  db.close();
+});

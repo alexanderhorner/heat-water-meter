@@ -1,0 +1,193 @@
+import { StrictMode, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
+import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
+import type { Dashboard, Reading } from './model.ts';
+import './styles.css';
+
+const amount = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+const stamp = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Berlin' });
+const monthLabel = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const shortMonth = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' });
+const fmtMonth = (period: string) => monthLabel.format(new Date(`${period}-01T00:00:00Z`));
+const when = (time: number | null) => time ? stamp.format(time) : '—';
+const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
+const seriesIdentity = (row: Reading) => `${row.scope}/${row.series.replace(/:estimate$/, '')}/${row.unit}`;
+const viewNames = { overview: 'Overview', activity: 'Activity', settings: 'Settings' } as const;
+type View = keyof typeof viewNames;
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch(`/api/${path}`, { method, cache: 'no-store', ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new HttpError(response.status, payload.error ?? 'The service is temporarily unavailable.');
+  }
+  return response.json();
+}
+
+function Icon({ name, size = 20 }: { name: string; size?: number }) {
+  const paths: Record<string, string> = {
+    heat: 'M12 22c4.4 0 7-2.9 7-6.3 0-3.9-3.1-6.1-3.7-9.4-1.2 1.4-1.7 2.6-1.7 3.7-1.1-2.3-1.7-4.8-1.6-7-3.7 3.3-7 7.9-7 12.7C5 19.1 7.6 22 12 22zm0 0c-1.7 0-3-1.2-3-2.8 0-1.3.7-2.5 3-4.7 2.3 2.2 3 3.4 3 4.7 0 1.6-1.3 2.8-3 2.8z',
+    water: 'M12 2.5C9.8 5.8 5 10.8 5 15a7 7 0 0 0 14 0c0-4.2-4.8-9.2-7-12.5zM8.5 15.5a3.5 3.5 0 0 0 2 2.6',
+    overview: 'M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z',
+    activity: 'M2 12h5l3-8 4 16 3-8h5',
+    settings: 'M4 7h16M4 17h16M9 4v6m6 4v6',
+    key: 'M11 9a5 5 0 1 1-1.6-3.6A5 5 0 0 1 11 9zm-.9 3.1L21 23m-5-5 3-3m-1 5 3-3',
+    bell: 'M18 8a6 6 0 0 0-12 0c0 8-3 8-3 10h18c0-2-3-2-3-10zM10 21h4',
+    lock: 'M6 11h12a1 1 0 0 1 1 1v8H5v-8a1 1 0 0 1 1-1zM8 11V8a4 4 0 1 1 8 0v3m-4 3v3',
+    clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zm0-15v5l3 2',
+  };
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name] ?? paths.water} /></svg>;
+}
+
+function Brand() {
+  return <div className="brand"><img alt="" src="/icon.svg" /><div>Heat &amp; Water<small>BRUNATA monitor</small></div></div>;
+}
+
+async function addPasskey(code?: string) {
+  const optionsJSON = await api<PublicKeyCredentialCreationOptionsJSON>('passkeys/register/options', 'POST', code ? { code } : {});
+  await api('passkeys/register/verify', 'POST', await startRegistration({ optionsJSON }));
+}
+
+function Login({ needsSetup, onSignIn }: { needsSetup: boolean; onSignIn: () => void }) {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function unlock() {
+    setError(''); setBusy(true);
+    try {
+      if (needsSetup) await addPasskey(code.trim());
+      else {
+        const optionsJSON = await api<PublicKeyCredentialRequestOptionsJSON>('passkeys/authenticate/options', 'POST');
+        await api('passkeys/authenticate/verify', 'POST', await startAuthentication({ optionsJSON }));
+      }
+      onSignIn();
+    } catch (e) { setError(message(e)); }
+    finally { setBusy(false); }
+  }
+  return <main className="entry"><Brand /><section className="entry-card panel"><span className="icon-tile aqua"><Icon name="lock" size={26} /></span><h1>{needsSetup ? 'Set up your passkey' : 'Unlock your dashboard'}</h1><p>{needsSetup ? 'Use the one-time setup code to enroll your personal passkey.' : 'Use your passkey to view your private meter readings and reports.'}</p><form onSubmit={(e) => { e.preventDefault(); void unlock(); }}>{needsSetup && <label>Setup code<input autoComplete="off" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value)} required /></label>}<button className="primary" disabled={busy}><Icon name="key" size={18} />{busy ? 'Waiting for passkey…' : needsSetup ? 'Create passkey' : 'Sign in with passkey'}</button></form>{error && <p role="alert" className="error">{error}</p>}</section></main>;
+}
+
+function Chart({ data }: { data: Reading[] }) {
+  const [selection, setSelection] = useState('');
+  const [range, setRange] = useState('12');
+  const groups = new Map<string, Reading[]>();
+  for (const row of data) {
+    const key = seriesIdentity(row);
+    const existing = groups.get(key);
+    if (existing) existing.push(row);
+    else groups.set(key, [row]);
+  }
+  const options = [...groups].sort(([, a], [, b]) => Number(b.some((r) => r.role === 'usage')) - Number(a.some((r) => r.role === 'usage')) || a[0].label.localeCompare(b[0].label));
+  const key = groups.has(selection) ? selection : options[0]?.[0] ?? '';
+  const ordered = [...(groups.get(key) ?? [])].sort((a, b) => a.period.localeCompare(b.period));
+  const last = ordered.at(-1);
+  const cutoff = last && range !== 'all' ? new Date(Date.UTC(Number(last.period.slice(0, 4)), Number(last.period.slice(5)) - Number(range), 1)).toISOString().slice(0, 7) : '';
+  const visible = range === 'all' ? ordered : ordered.filter((row) => row.period >= cutoff);
+  const ceiling = Math.max(1, ...visible.map((r) => r.value)) * 1.15;
+  const floor = Math.min(0, ...visible.map((r) => r.value));
+  const ticks = Array.from({ length: 5 }, (_, i) => ceiling - (ceiling - floor) * (i / 4));
+  const chartHeight = 200;
+  const gap = 596 / Math.max(visible.length, 1);
+  const bar = Math.min(48, gap * .68);
+  const y = (n: number) => 16 + (ceiling - n) / (ceiling - floor) * chartHeight;
+  return <section className="panel chart" aria-labelledby="history-title"><header className="section-header"><div><h2 id="history-title">Usage history</h2><p>Monthly values published by BRUNATA</p></div><div className="chart-controls"><select aria-label="Usage series" value={key} onChange={(e) => setSelection(e.target.value)} disabled={!options.length}>{options.length ? options.map(([id, rows]) => <option key={id} value={id}>{rows.find((r) => r.role !== 'estimate')?.label ?? rows[0].label.replace(' · BRUNATA estimate', '')} ({rows[0].unit})</option>) : <option value="">No readings</option>}</select><select aria-label="Time range" value={range} onChange={(e) => setRange(e.target.value)}><option value="6">6 months</option><option value="12">12 months</option><option value="all">All time</option></select></div></header>
+  {last && visible.length ? <><div className="plot"><svg viewBox="0 0 680 250" role="img" aria-label={`${last.label} monthly usage chart`}>
+    {ticks.map((n, i) => <g key={i}><line x1="61" x2="668" y1={y(n)} y2={y(n)} className="grid-line" /><text x="52" y={y(n) + 4} textAnchor="end">{amount.format(n)}</text></g>)}
+    {visible.map((r, i) => { const x = 66 + i * gap + gap / 2; const monthly = shortMonth.format(new Date(`${r.period}-01T00:00:00Z`)); return <g key={r.period}><rect className={r.role === 'estimate' ? 'estimate-bar' : r.metric === 'heat' ? 'heat-bar' : 'water-bar'} x={x - bar / 2} y={Math.min(y(0), y(r.value))} width={bar} height={Math.max(2, Math.abs(y(0) - y(r.value)))} rx="4"><title>{fmtMonth(r.period)} · {amount.format(r.value)} {r.unit}{r.role === 'estimate' ? ' · estimate' : ''}</title></rect>{(i % Math.max(1, Math.ceil(visible.length / 12)) === 0) && <text x={x} y="238" textAnchor="middle">{monthly}</text>}</g>; })}
+  </svg></div><p className="legend"><span aria-hidden="true" /> Published values {visible.some((r) => r.role === 'estimate') && <><span className="estimate-swatch" aria-hidden="true" /> BRUNATA estimates</>}</p><details><summary>View values</summary><div className="table-scroll"><table><thead><tr><th>Period</th><th>Value</th><th>Source</th></tr></thead><tbody>{[...visible].reverse().map((r) => <tr key={r.period}><td>{fmtMonth(r.period)}</td><td>{amount.format(r.value)} {r.unit}</td><td>{r.role === 'estimate' ? 'BRUNATA estimate' : 'Published'}</td></tr>)}</tbody></table></div></details></> : <p className="empty">The first successful BRUNATA sync will populate this chart.</p>}</section>;
+}
+
+function SyncBadge({ sync }: { sync: Dashboard['sync'] }) {
+  const names: Record<string, string> = { ok: 'Sync healthy', paused: 'Sync paused', degraded: 'Sync needs attention', running: 'Sync in progress', pending: 'Awaiting first sync', unconfigured: 'Source unconfigured' };
+  return <span className={`pill ${sync.status === 'ok' ? 'healthy' : sync.issue ? 'warning' : ''}`}><span aria-hidden="true" />{names[sync.status] ?? 'Awaiting sync'}</span>;
+}
+
+function Overview({ dashboard, go }: { dashboard: Dashboard; go: (view: View) => void }) {
+  const usage = dashboard.readings.filter((r) => r.role === 'usage');
+  const latest = usage[0]?.period;
+  const cards = [{ metric: 'heat', label: 'Heating', icon: 'heat' }, { metric: 'hotWater', label: 'Hot water', icon: 'water' }, { metric: 'coldWater', label: 'Cold water', icon: 'water' }] as const;
+  return <><header className="page-heading"><div><p className="section-label">YOUR HOME</p><h1>Usage overview</h1><p>{latest ? `Latest published month · ${fmtMonth(latest)}` : 'Heat and water from your BRUNATA account'}</p></div><SyncBadge sync={dashboard.sync} /></header><div className="metrics">{cards.map(({ metric, label, icon }) => {
+    const values = usage.filter((r) => r.metric === metric);
+    const row = values[0];
+    const previous = values.find((r) => r.period < (row?.period ?? '') && r.unit === row?.unit);
+    const change = row && previous && previous.value > 0 ? Math.round((row.value / previous.value - 1) * 100) : undefined;
+    return <section className="panel metric" key={metric}><span className={`icon-tile ${metric === 'heat' ? 'amber' : 'aqua'}`}><Icon name={icon} /></span><h2>{label}</h2><p className="metric-value">{row ? amount.format(row.value) : '—'}{row && <small>{row.unit}</small>}</p><p className="metric-note">{row ? fmtMonth(row.period) + (change !== undefined ? ` · ${change > 0 ? '+' : ''}${change}% vs ${fmtMonth(previous!.period)}` : '') : dashboard.sync.lastSuccess ? 'Unavailable from BRUNATA' : 'Awaiting first sync'}</p></section>;
+  })}</div><Chart data={dashboard.readings} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
+}
+
+function Activity({ dashboard }: { dashboard: Dashboard }) {
+  return <><header className="page-heading"><div><h1>Activity</h1><p>Usage reports, unusual readings, and connection updates.</p></div></header><section className="panel activity" aria-label="Reports and alerts">{dashboard.notices.length ? dashboard.notices.map((notice) => <article key={notice.id}><span className="icon-tile aqua"><Icon name={notice.kind === 'anomaly' ? 'activity' : notice.kind === 'sync' ? 'clock' : 'bell'} /></span><div><h2>{notice.title}</h2><p>{notice.body}</p><time dateTime={new Date(notice.createdAt).toISOString()}>{when(notice.createdAt)}</time></div></article>) : <p className="empty">Reports and alerts will appear here as they are generated.</p>}</section></>;
+}
+
+function Settings({ dashboard, onSignOut }: { dashboard: Dashboard; onSignOut: () => void }) {
+  const [feedback, setFeedback] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [sub, setSub] = useState<PushSubscription | null>(null);
+  useEffect(() => { navigator.serviceWorker?.getRegistration().then((reg) => reg?.pushManager?.getSubscription()).then((current) => setSub(current ?? null)).catch(() => {}); }, []);
+  const supportsPush = 'PushManager' in window && 'serviceWorker' in navigator && 'Notification' in window;
+  async function action(run: () => Promise<void>) {
+    setBusy(true); setFeedback('');
+    try { await run(); } catch (e) { setFeedback(message(e)); }
+    finally { setBusy(false); }
+  }
+  async function togglePush() {
+    const registration = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    if (sub) {
+      await api('push', 'DELETE', { endpoint: sub.endpoint });
+      await sub.unsubscribe(); setSub(null); setFeedback('Notifications are off for this device.'); return;
+    }
+    if (await Notification.requestPermission() !== 'granted') throw new Error('Allow notifications in your device settings to continue.');
+    const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: dashboard.pushKey });
+    try { await api('push', 'POST', subscription.toJSON()); }
+    catch (e) { await subscription.unsubscribe(); throw e; }
+    setSub(subscription); setFeedback('Notifications are on for this device.');
+  }
+  return <><header className="page-heading"><div><h1>Settings</h1><p>Manage your source connection, alerts and passkeys.</p></div></header><div className="settings-grid">
+    <section className="panel settings-panel"><header className="section-header"><div><h2>Source connection</h2><p>BRUNATA-METRONA Köln</p></div><SyncBadge sync={dashboard.sync} /></header><dl><div><dt>Last successful check</dt><dd>{when(dashboard.sync.lastSuccess)}</dd></div><div><dt>Last attempt</dt><dd>{when(dashboard.sync.lastAttempt)}</dd></div><div><dt>Next check</dt><dd>{when(dashboard.sync.nextAttempt)}</dd></div><div><dt>Chart snapshots kept</dt><dd>{dashboard.sync.snapshots}</dd></div></dl>{dashboard.sync.issue && <p className="error">{dashboard.sync.issue}</p>}<a className="secondary button" href="/api/export">Download archive</a></section>
+    <section className="panel settings-panel"><span className="icon-tile aqua"><Icon name="bell" /></span><h2>Notifications</h2><p>Get weekly recaps, monthly usage reports, and alerts for unusual usage or a sync problem.</p><div className="actions"><button className="secondary" disabled={!supportsPush || busy} onClick={() => void action(togglePush)}>{sub ? 'Turn off on this device' : 'Enable on this device'}</button>{sub && <button className="secondary" disabled={busy} onClick={() => void action(async () => { await api('push/test', 'POST', { endpoint: sub.endpoint }); setFeedback('A test notification is queued.'); })}>Send test</button>}</div>{!supportsPush && <p className="muted">On iPhone or iPad, add the app to your Home Screen and open it there to enable push.</p>}</section>
+    <section className="panel settings-panel"><span className="icon-tile aqua"><Icon name="lock" /></span><h2>Passkeys</h2><p>Add a second passkey so you retain access if you lose a device.</p><div className="actions"><button className="secondary" disabled={busy} onClick={() => void action(async () => { await addPasskey(); setFeedback('Passkey added.'); })}>Add passkey</button><button className="secondary" disabled={busy} onClick={() => void action(async () => { await api('sign-out', 'POST'); onSignOut(); })}>Sign out</button></div></section>
+    {feedback && <p role="status" className="feedback">{feedback}</p>}
+  </div></>;
+}
+
+function App() {
+  const [session, setSession] = useState<{ signedIn: boolean; needsSetup: boolean }>();
+  const [dashboard, setDashboard] = useState<Dashboard>();
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  const [view, setView] = useState<View>(location.hash === '#activity' ? 'activity' : location.hash === '#settings' ? 'settings' : 'overview');
+  const go = (next: View) => { setView(next); location.hash = next === 'overview' ? '' : next; };
+  const locked = () => { setDashboard(undefined); setSession({ signedIn: false, needsSetup: false }); };
+  useEffect(() => { let active = true; api<{ signedIn: boolean; needsSetup: boolean }>('session').then((result) => { if (active) setSession(result); }).catch((e) => { if (active) setError(message(e)); }); return () => { active = false; }; }, [reload]);
+  useEffect(() => {
+    if (!session?.signedIn) return;
+    let active = true;
+    function refresh() { api<Dashboard>('dashboard').then((data) => { if (active) { setDashboard(data); setError(''); } }).catch((e) => { if (active) { if (e instanceof HttpError && e.status === 401) locked(); else setError(message(e)); } }); }
+    const focus = () => { if (document.visibilityState === 'visible') refresh(); };
+    refresh();
+    const timer = setInterval(focus, 90_000);
+    document.addEventListener('visibilitychange', focus);
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', focus); };
+  }, [session?.signedIn, reload]);
+  useEffect(() => {
+    const navigate = () => setView(location.hash === '#activity' ? 'activity' : location.hash === '#settings' ? 'settings' : 'overview');
+    const notification = (event: MessageEvent) => { if (event.data === 'activity') go('activity'); };
+    window.addEventListener('hashchange', navigate);
+    if (import.meta.env.PROD) void navigator.serviceWorker?.register('/sw.js').catch(() => {});
+    navigator.serviceWorker?.addEventListener('message', notification);
+    return () => { window.removeEventListener('hashchange', navigate); navigator.serviceWorker?.removeEventListener('message', notification); };
+  }, []);
+  if (session && !session.signedIn) return <Login needsSetup={session.needsSetup} onSignIn={() => setSession({ signedIn: true, needsSetup: false })} />;
+  const retry = () => { setError(''); setReload((value) => value + 1); };
+  if (!dashboard) return <main className="entry"><Brand /><section className="panel entry-card"><p role="status">{error || 'Loading your dashboard…'}</p>{error && <button className="secondary" onClick={retry}>Try again</button>}</section></main>;
+  return <div className="shell"><aside><Brand /><nav aria-label="Main navigation">{Object.entries(viewNames).map(([id, label]) => <button key={id} className={id === view ? 'selected' : ''} aria-current={id === view ? 'page' : undefined} onClick={() => go(id as View)}><Icon name={id} />{label}</button>)}</nav><p className="private"><Icon name="lock" size={15} /> Private dashboard</p></aside><main className="workspace">{error && <p className="error" role="alert">{error} <button className="secondary" onClick={retry}>Try again</button></p>}{view === 'overview' ? <Overview dashboard={dashboard} go={go} /> : view === 'activity' ? <Activity dashboard={dashboard} /> : <Settings dashboard={dashboard} onSignOut={locked} />}</main></div>;
+}
+
+createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

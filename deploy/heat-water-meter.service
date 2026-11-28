@@ -1,0 +1,41 @@
+[Unit]
+Description=Heat & Water dashboard and BRUNATA collector
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=heat-water-meter
+Group=heat-water-meter
+WorkingDirectory=/opt/heat-water-meter/current
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/heat-water-meter/app.env
+LoadCredentialEncrypted=brunata.json:/etc/heat-water-meter/brunata.cred
+StateDirectory=heat-water-meter
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/heat-water-meter/node --disable-warning=ExperimentalWarning server/index.ts
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+TasksMax=64
+MemoryHigh=160M
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

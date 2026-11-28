@@ -1,0 +1,33 @@
+# Heat & Water
+
+An installable, single-owner dashboard for BRUNATA-METRONA Köln’s BRUdirekt portal. Runs on a VPS with React, TypeScript, Fastify and SQLite.
+
+- Checks BRUdirekt every six hours while the owner is signed out. On failure it backs off, records the issue, and pauses for owner review when BRUNATA rejects sign-in or requests a security challenge.
+- Captures the monthly values, projections, weather-adjusted heating figures, and building benchmarks the account makes available. Compressed source charts retain revisions and portal detail. The dashboard and export retain the source units. BRUNATA publishes monthly and some accounts provide hot-water energy in kWh only.
+- Generates weekly recaps and monthly reports in Europe/Berlin. A monthly report waits for the provider to publish the preceding month, up to the 21st. Estimates are excluded from usage averages, reports, and anomaly detection. Heating alerts use comparable months from previous years. Water alerts require at least three preceding readings.
+- Uses passkeys with device verification, strict HTTPS session cookies, and private authenticated API responses. Web Push messages contain a generic title and open the private Activity view. On iPhone and iPad, install the app from Safari before enabling push.
+
+## Development
+
+Run `npm ci`, `npm run check` and `npm run build` with Node 24. Run `npm start` and open `http://localhost:8082`. `METER_DATA_DIR` configures the private state directory, and the optional `METER_BRUNATA_FILE` accepts a private JSON file containing `username` and `password`.
+
+Run `node server/admin.ts setup-code` with the same state directory to issue the single-use enrollment code. It expires in 48 hours. To run the passkey browser smoke test, install Chromium with `npx playwright-core install chromium`, then run `npm run test:browser`. A local Chromium executable can be selected with `CHROMIUM_PATH`.
+
+## VPS deployment
+
+1. Install the Node 24 binary at `/opt/heat-water-meter/node` and install Node and npm on the operator’s `PATH`. Create the `heat-water-meter` system user and group, `/opt/heat-water-meter/releases`, and the root-only `/etc/heat-water-meter` directory.
+2. Install `deploy/app.env.example` as `/etc/heat-water-meter/app.env` with mode `0600`. Set the permanent HTTPS origin. Encrypt the private BRUNATA JSON on the VPS using `systemd-creds encrypt --with-key=host --name=brunata.json - /etc/heat-water-meter/brunata.cred`, providing JSON via stdin. Restrict it to root. The application receives it as a systemd credential.
+3. Install the service and timers in `deploy/` under `/etc/systemd/system`. Validate and apply the reverse-proxy configuration from `deploy/Caddyfile.example`, replacing the hostname as needed. For Cloudflare, use Full (strict) TLS and let the app’s shell, API, and service worker load without a browser challenge.
+4. Run `sudo systemctl daemon-reload`, then `deploy/release.sh` from a clean commit. The script runs the checks, builds the committed source, switches the release symlink, and verifies readiness. It retains the previous release for rollback. Enable `heat-water-meter.service`, `heat-water-meter-health.timer`, and `heat-water-meter-backup.timer` with `systemctl enable --now`.
+5. Run the command below via an authenticated VPS shell. Enter the output on the app’s enrollment screen and create the owner passkey. After sign-in, you can add a backup passkey and enable push in Settings.
+
+```sh
+sudo -u heat-water-meter env METER_DATA_DIR=/var/lib/heat-water-meter \
+  /opt/heat-water-meter/node /opt/heat-water-meter/current/server/admin.ts setup-code
+```
+
+The health timer records readiness, worker heartbeat and available space failures in the systemd journal. Use `journalctl -u heat-water-meter -u heat-water-meter-health -u heat-water-meter-backup` to investigate. After addressing a paused account connection, run the enrollment command with `resume` in place of `setup-code`. The worker starts the next check within a minute.
+
+Database backups go to `/var/lib/heat-water-meter/backup-*.sqlite` and rotate after seven copies. They contain private data and authentication state. Keep an encrypted copy off the VPS if you need recovery from VPS loss. The app keeps archived values available when the source is offline.
+
+BRUNATA publishes its resident data cadence and account options in its [official BRUdirekt help](https://www.brunata-metrona.de/bewohner/verbrauch-und-abrechnung/unterjaehrige-verbrauchsinformation-uvi/nutzerhilfe-zur-uvi/).

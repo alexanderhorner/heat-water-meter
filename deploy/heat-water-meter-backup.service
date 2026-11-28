@@ -1,0 +1,20 @@
+[Unit]
+Description=Back up Heat & Water SQLite data
+RequiresMountsFor=/var/lib/heat-water-meter
+
+[Service]
+Type=oneshot
+User=heat-water-meter
+Group=heat-water-meter
+WorkingDirectory=/opt/heat-water-meter/current
+StateDirectory=heat-water-meter
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/heat-water-meter/node --disable-warning=ExperimentalWarning server/admin.ts backup
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
