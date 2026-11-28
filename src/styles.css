@@ -115,11 +115,17 @@ th, td { padding: 8px; font-size: .9rem; }
   .metric h2,.metric-value { margin:0; }
   .metric-note { grid-column:2 / -1; }
 }
-.insights small,.bill-fields small { display:block; color:var(--muted); font-size:.79rem; font-weight:400; margin-top:4px; }
-.insights .section-header { margin-top:22px; }
-.billing > p,.insights > p { color:var(--muted); margin:8px 0 14px; }
-.bill-fields { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr)); align-items:start; }
-.bill-fields label { display:grid; gap:6px; }
-.bill-result { margin:18px 0 10px; padding:14px; background:#193540; border-radius:8px; }
-.bill-result strong { font-size:1.15rem; }
-.bill-result p { margin-top:4px; }
+
+.glance { padding:18px; min-width:0; }
+.glance header,.bar-line > div:first-child { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.glance header { justify-content:flex-start; }
+.glance .metric-value { margin:14px 0 1px; }
+.annual-change { color:var(--muted); font-size:.84rem; margin-top:4px; }
+.benchmark { border-top:1px solid var(--border); padding-top:12px; margin-top:14px; }
+.bar-line { margin-top:8px; font-size:.79rem; }
+.bar-line b { font-variant-numeric:tabular-nums; }
+.bar-track { height:5px; margin-top:4px; border-radius:5px; background:#213d4a; overflow:hidden; }
+.bar-track i { display:block; height:100%; background:var(--aqua); }
+.bar-line:last-child i { background:#a0b4c3; }
+.history-fold { border:0; padding:0; margin:0 0 16px; }
+.history-fold > summary { color:var(--aqua); font-weight:650; padding:10px 0; }

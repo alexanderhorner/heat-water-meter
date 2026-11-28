@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import type { Dashboard, Reading } from './model.ts';
-import { Billing, Insights } from './Insights.tsx';
+import { buildingPairs, offsetMonth } from './insights.ts';
 import './styles.css';
 
 const amount = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
@@ -145,20 +145,44 @@ function SyncBadge({ sync }: { sync: Dashboard['sync'] }) {
   return <span className={`pill ${sync.status === 'ok' ? 'healthy' : sync.issue ? 'warning' : ''}`}><span aria-hidden="true" />{names[sync.status] ?? 'Awaiting sync'}</span>;
 }
 
+function difference(value: number, baseline: number, unit: string) {
+  if (value === baseline) return 'On par';
+  const delta = Math.abs(value - baseline);
+  const magnitude = baseline > 0 ? amount.format(delta / baseline * 100) + '%' : amount.format(delta) + ' ' + unit;
+  return magnitude + (value > baseline ? ' higher' : ' lower');
+}
+
 function Overview({ dashboard, go }: { dashboard: Dashboard; go: (view: View) => void }) {
   const [selectedScope, setScope] = useState('');
   const scope = dashboard.scopes.find((item) => item.id === selectedScope) ?? dashboard.scopes[0];
   const readings = dashboard.readings.filter((row) => !scope || row.scope === scope.id);
   const usage = readings.filter((r) => r.role === 'usage');
   const latest = usage[0]?.period;
+  const pairs = buildingPairs(readings);
   const cards = [{ metric: 'heat', label: 'Heating', icon: 'heat' }, { metric: 'hotWater', label: 'Hot water', icon: 'water' }, { metric: 'coldWater', label: 'Cold water', icon: 'water' }] as const;
   return <><header className="page-heading"><div>{dashboard.scopes.length > 1 ? <select aria-label="Home" value={scope?.id} onChange={(event) => setScope(event.target.value)}>{dashboard.scopes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select> : <p className="section-label">{scope?.label ?? 'Your home'}</p>}<h1>Usage overview</h1><p>{latest ? `Latest published month · ${fmtMonth(latest)}` : 'Heat and water from your BRUNATA account'}</p></div><SyncBadge sync={dashboard.sync} /></header><div className="metrics">{cards.map(({ metric, label, icon }) => {
     const values = usage.filter((r) => r.metric === metric);
     const row = values[0];
-    const previous = values.find((r) => r.period < (row?.period ?? '') && row && seriesIdentity(r) === seriesIdentity(row));
-    const change = row && previous && previous.value > 0 ? Math.round((row.value / previous.value - 1) * 100) : undefined;
-    return <section className="panel metric" key={metric}><span className={`icon-tile ${metric === 'heat' ? 'amber' : 'aqua'}`}><Icon name={icon} /></span><h2>{label}</h2><p className="metric-value">{row ? amount.format(row.value) : '—'}{row && <small>{row.unit}</small>}</p><p className="metric-note">{row ? fmtMonth(row.period) + (change !== undefined ? ` · ${change > 0 ? '+' : ''}${change}% vs ${fmtMonth(previous!.period)}` : '') : dashboard.sync.lastSuccess ? 'Unavailable from BRUNATA' : 'Awaiting first sync'}</p></section>;
-  })}</div><Insights data={readings} /><Billing key={scope?.id} scope={scope?.id ?? 'home'} data={readings} /><Chart data={readings} /><ReadingExplorer data={readings} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
+    const previous = row && values.find((r) => r.period === offsetMonth(row.period, -12) && seriesIdentity(r) === seriesIdentity(row));
+    const comparisons = pairs.filter(({own}) => own.metric === metric);
+    const pair = comparisons.find(({own}) => own.period === comparisons[0].own.period && own.series.endsWith(':building-own')) ?? comparisons[0];
+    return <section className="panel glance" key={metric}>
+      <header><span className={`icon-tile ${metric === 'heat' ? 'amber' : 'aqua'}`}><Icon name={icon} /></span><h2>{label}</h2></header>
+      <p className="metric-value">{row ? amount.format(row.value) : '—'} {row && <small>{row.unit}</small>}</p>
+      <p className="metric-note">{row ? fmtMonth(row.period) : 'Awaiting published usage'}</p>
+      {row && previous && <p className="annual-change">{difference(row.value, previous.value, row.unit)} vs {fmtMonth(previous.period)}</p>}
+      {pair ? <div className="benchmark">
+        <strong>{difference(pair.own.value, pair.average.value, pair.own.unit)} vs building</strong>
+        <p className="metric-note">{fmtMonth(pair.own.period)}{pair.own.series.includes(':weather-') && ' · weather-adjusted'}</p>
+        {([[pair.own, 'Your home'], [pair.average, 'Building avg.']] as const).map(([item, name]) => {
+          const reading = item;
+          const maximum = Math.max(0, pair.own.value, pair.average.value);
+          return <div className="bar-line" key={String(name)}><div><span>{String(name)}</span><b>{amount.format(reading.value)} {reading.unit}</b></div>
+            <div className="bar-track" aria-hidden="true"><i style={{width: maximum ? Math.max(0, reading.value) / maximum * 100 + '%' : '0%'}} /></div></div>;
+        })}
+      </div> : <p className="benchmark metric-note">Building comparison unavailable</p>}
+    </section>;
+  })}</div><details className="history-fold"><summary>Usage history and monthly detail</summary><Chart data={readings} /><ReadingExplorer data={readings} /></details><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
 }
 
 function Activity({ dashboard }: { dashboard: Dashboard }) {
