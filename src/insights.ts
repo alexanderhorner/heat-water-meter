@@ -4,11 +4,20 @@ export function offsetMonth(period: string, offset: number) {
   return new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5)) - 1 + offset, 1)).toISOString().slice(0, 7);
 }
 
-export function buildingPairs(rows: Reading[]) {
-  const averages = new Map(rows.filter((r) => r.role === 'comparison' && r.series.endsWith('building-average')).map((r) => [JSON.stringify([r.scope, r.series, r.unit, r.period]), r]));
-  return rows.flatMap((own) => {
-    if (own.role !== 'comparison' || !own.series.endsWith('building-own')) return [];
-    const average = averages.get(JSON.stringify([own.scope, own.series.replace(/-own$/, '-average'), own.unit, own.period]));
-    return average ? [{ own, average }] : [];
-  }).sort((a,b) => b.own.period.localeCompare(a.own.period));
+// BRUNATA can publish or estimate each side of the monthly comparison independently.
+export function buildingPair(rows: Reading[], metric: Reading['metric'], period: string | undefined) {
+  if (!period) return;
+  const monthly = rows.filter((r) => r.metric === metric && r.period === period && r.role !== 'usage');
+  const modes = metric === 'heat' ? ['weather-building', 'building'] : ['building'];
+  for (const mode of modes) {
+    const series = metric + ':' + mode;
+    const ownRows = monthly.filter((r) => r.series.replace(/:estimate$/, '') === series + '-own')
+      .sort((a,b) => Number(a.role === 'estimate') - Number(b.role === 'estimate'));
+    for (const own of ownRows) {
+      const averages = monthly.filter((r) => r.scope === own.scope && r.unit === own.unit);
+      const average = averages.find((r) => r.series === series + '-average') ??
+        averages.find((r) => r.series === series + '-average:estimate');
+      if (average) return { own, average, weatherAdjusted: mode === 'weather-building' };
+    }
+  }
 }

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import type { Dashboard, Reading } from './model.ts';
-import { buildingPairs, offsetMonth } from './insights.ts';
+import { buildingPair, offsetMonth } from './insights.ts';
 import './styles.css';
 
 const amount = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
@@ -158,14 +158,12 @@ function Overview({ dashboard, go }: { dashboard: Dashboard; go: (view: View) =>
   const readings = dashboard.readings.filter((row) => !scope || row.scope === scope.id);
   const usage = readings.filter((r) => r.role === 'usage');
   const latest = usage[0]?.period;
-  const pairs = buildingPairs(readings);
   const cards = [{ metric: 'heat', label: 'Heating', icon: 'heat' }, { metric: 'hotWater', label: 'Hot water', icon: 'water' }, { metric: 'coldWater', label: 'Cold water', icon: 'water' }] as const;
   return <><header className="page-heading"><div>{dashboard.scopes.length > 1 ? <select aria-label="Home" value={scope?.id} onChange={(event) => setScope(event.target.value)}>{dashboard.scopes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select> : <p className="section-label">{scope?.label ?? 'Your home'}</p>}<h1>Usage overview</h1><p>{latest ? `Latest published month · ${fmtMonth(latest)}` : 'Heat and water from your BRUNATA account'}</p></div><SyncBadge sync={dashboard.sync} /></header><div className="metrics">{cards.map(({ metric, label, icon }) => {
     const values = usage.filter((r) => r.metric === metric);
     const row = values[0];
     const previous = row && values.find((r) => r.period === offsetMonth(row.period, -12) && seriesIdentity(r) === seriesIdentity(row));
-    const comparisons = pairs.filter(({own}) => own.metric === metric);
-    const pair = comparisons.find(({own}) => own.period === comparisons[0].own.period && own.series.endsWith(':building-own')) ?? comparisons[0];
+    const pair = buildingPair(readings, metric, row?.period);
     return <section className="panel glance" key={metric}>
       <header><span className={`icon-tile ${metric === 'heat' ? 'amber' : 'aqua'}`}><Icon name={icon} /></span><h2>{label}</h2></header>
       <p className="metric-value">{row ? amount.format(row.value) : '—'} {row && <small>{row.unit}</small>}</p>
@@ -173,14 +171,14 @@ function Overview({ dashboard, go }: { dashboard: Dashboard; go: (view: View) =>
       {row && previous && <p className="annual-change">{difference(row.value, previous.value, row.unit)} vs {fmtMonth(previous.period)}</p>}
       {pair ? <div className="benchmark">
         <strong>{difference(pair.own.value, pair.average.value, pair.own.unit)} vs building</strong>
-        <p className="metric-note">{fmtMonth(pair.own.period)}{pair.own.series.includes(':weather-') && ' · weather-adjusted'}</p>
+        <p className="metric-note">{fmtMonth(pair.own.period)}{pair.weatherAdjusted && ' · weather-adjusted'}</p>
         {([[pair.own, 'Your home'], [pair.average, 'Building avg.']] as const).map(([item, name]) => {
           const reading = item;
           const maximum = Math.max(0, pair.own.value, pair.average.value);
-          return <div className="bar-line" key={String(name)}><div><span>{String(name)}</span><b>{amount.format(reading.value)} {reading.unit}</b></div>
+          return <div className="bar-line" key={String(name)}><div><span>{name}{reading.role === 'estimate' && ' (estimate)'}</span><b>{amount.format(reading.value)} {reading.unit}</b></div>
             <div className="bar-track" aria-hidden="true"><i style={{width: maximum ? Math.max(0, reading.value) / maximum * 100 + '%' : '0%'}} /></div></div>;
         })}
-      </div> : <p className="benchmark metric-note">Building comparison unavailable</p>}
+      </div> : <p className="benchmark metric-note">Building comparison unavailable for this month</p>}
     </section>;
   })}</div><details className="history-fold"><summary>Usage history and monthly detail</summary><Chart data={readings} /><ReadingExplorer data={readings} /></details><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
 }

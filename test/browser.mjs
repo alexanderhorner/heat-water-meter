@@ -9,7 +9,7 @@ const port = Number(process.env.TEST_PORT ?? 18820);
 const base=`http://localhost:${port}`;
 const env={...process.env,METER_DATA_DIR:data,PORT:String(port),METER_ORIGIN:base};
 const code=execFileSync(process.execPath,['--disable-warning=ExperimentalWarning','server/admin.ts','setup-code'],{env,encoding:'utf8'}).trim();
-execFileSync(process.execPath,['--disable-warning=ExperimentalWarning','--input-type=module','-e',`import {openDatabase,saveCapture} from './server/db.ts';const db=openDatabase(process.env.METER_DATA_DIR+'/meter.sqlite'); const r={scope:'test',series:'heat:monthly',label:'Heating',metric:'heat',period:'2026-09',unit:'kWh',value:72,role:'usage'};saveCapture(db,{scopes:[{id:'test',label:'Test home'}],readings:[r,{...r,period:'2025-09',value:60},{...r,series:'heat:building-own',role:'comparison',value:8},{...r,series:'heat:building-average',role:'comparison',value:10},{...r,period:'2026-10',value:85},{...r,series:r.series+':estimate',period:'2026-11',role:'estimate',value:96}],snapshots:[]},Date.now());db.close();`],{env});
+execFileSync(process.execPath,['--disable-warning=ExperimentalWarning','--input-type=module','-e',`import {openDatabase,saveCapture} from './server/db.ts';const db=openDatabase(process.env.METER_DATA_DIR+'/meter.sqlite'); const r={scope:'test',series:'heat:monthly',label:'Heating',metric:'heat',period:'2026-09',unit:'kWh',value:72,role:'usage'};saveCapture(db,{scopes:[{id:'test',label:'Test home'}],readings:[r,{...r,period:'2025-09',value:60},{...r,series:'heat:building-own',role:'comparison',value:8},{...r,series:'heat:building-average',role:'comparison',value:10},{...r,period:'2026-10',value:85},{...r,period:'2026-10',series:'heat:weather-building-own',role:'comparison',unit:'kWh/m²',value:3},{...r,period:'2026-10',series:'heat:weather-building-average:estimate',role:'estimate',unit:'kWh/m²',value:4},{...r,period:'2026-10',series:'heat:building-own',role:'comparison',value:5},{...r,period:'2026-10',series:'heat:building-average',role:'comparison',value:10},{...r,series:r.series+':estimate',period:'2026-11',role:'estimate',value:96}],snapshots:[]},Date.now());db.close();`],{env});
 const service=spawn(process.execPath,['--disable-warning=ExperimentalWarning','server/index.ts'],{env,stdio:['ignore','inherit','inherit']});
 let b;
 try {
@@ -33,9 +33,10 @@ try {
  await page.getByLabel('Setup code').fill(code);
  await page.getByRole('button',{name:'Create passkey'}).click();
  await page.getByRole('heading',{name:'Usage overview'}).waitFor({timeout:15000});
- await page.getByText('20% lower vs building').waitFor();
- assert.match(await page.locator('.benchmark').first().innerText(), /September 2026/);
+ await page.getByText('25% lower vs building').waitFor();
+ assert.match(await page.locator('.benchmark').first().innerText(), /October 2026 · weather-adjusted/);
  assert.match(await page.locator('.glance').first().innerText(), /October 2026/);
+ await page.getByText('Building avg. (estimate)').waitFor();
  await page.getByText('Usage history and monthly detail').click();
  await page.getByLabel('Time range').selectOption('all');
  assert.match(await page.locator('.legend').innerText(), /BRUNATA estimates/);
@@ -50,7 +51,7 @@ try {
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
  await page.getByRole('button',{name:'Settings'}).click();
  await page.getByRole('heading',{name:'Source connection'}).waitFor();
- const exported=await page.request.get(base+'/api/export'); assert.equal(exported.status(),200); assert.equal((await exported.json()).readings.length,6);
+ const exported=await page.request.get(base+'/api/export'); assert.equal(exported.status(),200); assert.equal((await exported.json()).readings.length,10);
  await page.getByRole('button',{name:'Sign out'}).click();
  await page.getByRole('heading',{name:'Unlock your dashboard'}).waitFor();
  assert.equal((await page.request.get(base+'/api/dashboard')).status(),401);
