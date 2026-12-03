@@ -19,8 +19,16 @@ export interface Notice {
   body: string;
 }
 
+export interface ManualWaterReading {
+  id: number;
+  recordedAt: number;
+  hotWater: number | null;
+  coldWater: number | null;
+}
+
 export interface Dashboard {
   readings: Reading[];
+  manualWaterReadings: ManualWaterReading[];
   notices: Notice[];
   scopes: { id: string; label: string }[];
   sync: { lastSuccess: number | null; lastAttempt: number | null; nextAttempt: number | null; status: string; issue: string | null; changes: number; snapshots: number };

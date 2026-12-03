@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import type { Notice, Reading } from '../src/model.ts';
+import type { ManualWaterReading, Notice, Reading } from '../src/model.ts';
 
 export function openDatabase(path: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { mode: 0o700, recursive: true });
@@ -22,6 +22,13 @@ export function openDatabase(path: string) {
       PRIMARY KEY (scope, series, period, unit)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS reading_period ON readings (period DESC);
+    CREATE TABLE IF NOT EXISTS manual_water_readings (
+      id INTEGER PRIMARY KEY,
+      recorded_at INTEGER NOT NULL,
+      hot_water REAL CHECK (hot_water >= 0),
+      cold_water REAL CHECK (cold_water >= 0),
+      CHECK (hot_water IS NOT NULL OR cold_water IS NOT NULL)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS snapshots (
       id INTEGER PRIMARY KEY, source TEXT NOT NULL, digest TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, content BLOB NOT NULL,
       UNIQUE(source, digest)
@@ -83,6 +90,10 @@ export function saveCapture(db: DB, capture: Capture, now: number) {
 }
 
 export const allReadings = (db: DB) => db.prepare('SELECT scope,series,period,unit,metric,label,value,role FROM readings ORDER BY period DESC,scope,series').all() as unknown as Reading[];
+
+export function manualWaterReadings(db: DB, limit = -1): ManualWaterReading[] {
+  return db.prepare('SELECT id, recorded_at AS recordedAt, hot_water AS hotWater, cold_water AS coldWater FROM manual_water_readings ORDER BY id DESC LIMIT ?').all(limit) as unknown as ManualWaterReading[];
+}
 
 export function addNotice(db: DB, notice: Notice) {
   const { id, createdAt, kind, title, body } = notice;

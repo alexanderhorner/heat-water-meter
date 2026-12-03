@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
+import type { FormEvent } from 'react';
 import type { Dashboard, Reading } from './model.ts';
 import { buildingPair, offsetMonth } from './insights.ts';
 import './styles.css';
@@ -152,7 +153,57 @@ function difference(value: number, baseline: number, unit: string) {
   return magnitude + (value > baseline ? ' higher' : ' lower');
 }
 
-function Overview({ dashboard, go }: { dashboard: Dashboard; go: (view: View) => void }) {
+const meterAmount = new Intl.NumberFormat('en', { maximumSignificantDigits: 21 });
+
+function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manualWaterReadings']; onSave: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const hot = data.get('hotWater');
+    const cold = data.get('coldWater');
+    if (hot === '' && cold === '') {
+      setFeedback({ text: 'Enter at least one meter reading.', error: true });
+      return;
+    }
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      await api('manual-water-readings', 'POST', {
+        hotWater: hot === '' ? undefined : Number(hot),
+        coldWater: cold === '' ? undefined : Number(cold),
+      });
+      form.reset();
+      setFeedback({ text: 'Meter readings saved.' });
+      onSave();
+    } catch (error) {
+      setFeedback({ text: message(error), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const display = (value: number | null) => value === null ? '—' : meterAmount.format(value);
+  return <section className="panel manual-water" aria-labelledby="manual-water-title">
+    <h2 id="manual-water-title">Manual water readings</h2>
+    <p>Enter the total shown on either meter or both.</p>
+    <form onSubmit={save}>
+      <label>Hot water meter (m³)<input name="hotWater" type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
+      <label>Cold water meter (m³)<input name="coldWater" type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
+      <button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save readings'}</button>
+    </form>
+    {feedback && <p className={feedback.error ? 'error' : undefined} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+    {readings.length > 0 && <div className="table-scroll"><table aria-label="Recent manual water readings">
+      <thead><tr><th scope="col">Recorded</th><th scope="col">Hot (m³)</th><th scope="col">Cold (m³)</th></tr></thead>
+      <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td><td>{display(row.hotWater)}</td><td>{display(row.coldWater)}</td></tr>)}</tbody>
+    </table></div>}
+  </section>;
+}
+
+function Overview({ dashboard, go, onManualSave }: { dashboard: Dashboard; go: (view: View) => void; onManualSave: () => void }) {
   const [selectedScope, setScope] = useState('');
   const scope = dashboard.scopes.find((item) => item.id === selectedScope) ?? dashboard.scopes[0];
   const readings = dashboard.readings.filter((row) => !scope || row.scope === scope.id);
@@ -180,7 +231,7 @@ function Overview({ dashboard, go }: { dashboard: Dashboard; go: (view: View) =>
         })}
       </div> : <p className="benchmark metric-note">Building comparison unavailable for this month</p>}
     </section>;
-  })}</div><details className="history-fold"><summary>Usage history and monthly detail</summary><Chart data={readings} /><ReadingExplorer data={readings} /></details><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
+  })}</div><ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onManualSave} /><details className="history-fold"><summary>Usage history and monthly detail</summary><Chart data={readings} /><ReadingExplorer data={readings} /></details><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
 }
 
 function Activity({ dashboard }: { dashboard: Dashboard }) {
@@ -249,7 +300,7 @@ function App() {
   if (session && !session.signedIn) return <Login needsSetup={session.needsSetup} onSignIn={() => setSession({ signedIn: true, needsSetup: false })} />;
   const retry = () => { setError(''); setReload((value) => value + 1); };
   if (!dashboard) return <main className="entry"><Brand /><section className="panel entry-card"><p role="status">{error || 'Loading your dashboard…'}</p>{error && <button className="secondary" onClick={retry}>Try again</button>}</section></main>;
-  return <div className="shell"><aside><Brand /><nav aria-label="Main navigation">{Object.entries(viewNames).map(([id, label]) => <button key={id} className={id === view ? 'selected' : ''} aria-current={id === view ? 'page' : undefined} onClick={() => go(id as View)}><Icon name={id} />{label}</button>)}</nav><p className="private"><Icon name="lock" size={15} /> Private dashboard</p></aside><main className="workspace">{error && <p className="error" role="alert">{error} <button className="secondary" onClick={retry}>Try again</button></p>}{view === 'overview' ? <Overview dashboard={dashboard} go={go} /> : view === 'activity' ? <Activity dashboard={dashboard} /> : <Settings dashboard={dashboard} onSignOut={locked} />}</main></div>;
+  return <div className="shell"><aside><Brand /><nav aria-label="Main navigation">{Object.entries(viewNames).map(([id, label]) => <button key={id} className={id === view ? 'selected' : ''} aria-current={id === view ? 'page' : undefined} onClick={() => go(id as View)}><Icon name={id} />{label}</button>)}</nav><p className="private"><Icon name="lock" size={15} /> Private dashboard</p></aside><main className="workspace">{error && <p className="error" role="alert">{error} <button className="secondary" onClick={retry}>Try again</button></p>}{view === 'overview' ? <Overview dashboard={dashboard} go={go} onManualSave={retry} /> : view === 'activity' ? <Activity dashboard={dashboard} /> : <Settings dashboard={dashboard} onSignOut={locked} />}</main></div>;
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

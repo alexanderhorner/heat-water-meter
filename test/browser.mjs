@@ -19,6 +19,7 @@ try {
  }
  assert.equal((await fetch(base + '/api/health')).status, 200);
  assert.equal((await fetch(base+'/api/dashboard')).status,401);
+ assert.equal((await fetch(base+'/api/manual-water-readings',{method:'POST',headers:{origin:base,'content-type':'application/json'},body:'{"hotWater":1}'})).status,401);
  assert.equal((await fetch(base+'/api/passkeys/register/options',{method:'POST',headers:{origin:'https://elsewhere.invalid'}})).status,403);
  b=await chromium.launch({executablePath: process.env.CHROMIUM_PATH});
  const page=await b.newPage({ viewport:{width:1440,height:960} });
@@ -48,10 +49,28 @@ try {
  assert.deepEqual(await page.locator('[aria-label="Monthly readings"] tbody td').allTextContents(), ['—', '96 kWh', '—']);
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
  await page.setViewportSize({width:390,height:844});
+ const manual = page.getByRole('table',{name:'Recent manual water readings'});
+ const saveReadings = page.getByRole('button',{name:'Save readings'});
+ await saveReadings.click();
+ await page.getByText('Enter at least one meter reading.').waitFor();
+ await page.getByLabel('Hot water meter').fill('12.345');
+ await page.getByLabel('Cold water meter').fill('23.456');
+ await saveReadings.click();
+ await manual.getByRole('cell',{name:'12.345',exact:true}).waitFor();
+ await page.getByLabel('Cold water meter').fill('0');
+ await saveReadings.click();
+ await manual.getByRole('cell',{name:'0',exact:true}).waitFor();
+ await page.reload();
+ await manual.getByRole('cell',{name:'23.456',exact:true}).waitFor();
+ await manual.getByRole('cell',{name:'0',exact:true}).waitFor();
+ assert.equal((await page.request.post(base+'/api/manual-water-readings',{headers:{origin:base},data:{hotWater:-1}})).status(),400);
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
  await page.getByRole('button',{name:'Settings'}).click();
  await page.getByRole('heading',{name:'Source connection'}).waitFor();
- const exported=await page.request.get(base+'/api/export'); assert.equal(exported.status(),200); assert.equal((await exported.json()).readings.length,10);
+ const exported=await page.request.get(base+'/api/export'); assert.equal(exported.status(),200);
+ const archive = await exported.json();
+ assert.equal(archive.readings.length,10);
+ assert.deepEqual(archive.manualWaterReadings.map(({hotWater,coldWater})=>[hotWater,coldWater]),[[null,0],[12.345,23.456]]);
  await page.getByRole('button',{name:'Sign out'}).click();
  await page.getByRole('heading',{name:'Unlock your dashboard'}).waitFor();
  assert.equal((await page.request.get(base+'/api/dashboard')).status(),401);
@@ -59,7 +78,7 @@ try {
  await page.getByRole('heading',{name:'Settings'}).waitFor();
  assert.equal(await page.evaluate(async()=>!!await navigator.serviceWorker.getRegistration()),true);
  assert.deepEqual(errors,[]);
- console.log('Verified passkey enrollment, sign-out, sign-in, data protection, chart filters, archive download and service worker.');
+ console.log('Verified passkeys, data protection, chart filters, manual water entry and persistence, archive download and service worker.');
 } finally {
  await b?.close(); if (service.exitCode === null) { service.kill('SIGTERM'); await new Promise(r=>service.once('exit',r)); } rmSync(data,{recursive:true,force:true});
 }

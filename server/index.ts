@@ -8,7 +8,7 @@ import { existsSync, statfsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { z } from 'zod';
 import { authRoutes } from './auth.ts';
-import { allReadings, getSetting, openDatabase, transaction } from './db.ts';
+import { allReadings, getSetting, manualWaterReadings, openDatabase, transaction } from './db.ts';
 import { pushKeys, subscriptionSchema } from './push.ts';
 import { dataDir, databasePath } from './settings.ts';
 import { startWorker, syncState } from './sync.ts';
@@ -52,15 +52,27 @@ app.get('/api/dashboard', privateRoute, async (): Promise<Dashboard> => {
   const published = new Set(readings.filter((r) => r.role !== 'estimate').map(key));
   return {
     readings: readings.filter((r) => r.role !== 'estimate' || !published.has(key(r))),
+    manualWaterReadings: manualWaterReadings(db, 10),
     notices: db.prepare('SELECT id,created_at AS createdAt,kind,title,body FROM notices ORDER BY created_at DESC LIMIT 60').all() as unknown as Notice[],
     scopes: db.prepare('SELECT id,label FROM scopes ORDER BY label').all() as Dashboard['scopes'],
     sync: syncState(db),
     pushKey: pushKeys(db).publicKey,
   };
 });
+const manualWaterSchema = z.object({
+  hotWater: z.number().nonnegative().optional(),
+  coldWater: z.number().nonnegative().optional(),
+}).refine(({ hotWater, coldWater }) => hotWater !== undefined || coldWater !== undefined);
+app.post('/api/manual-water-readings', privateRoute, async (request, reply) => {
+  const parsed = manualWaterSchema.safeParse(request.body);
+  if (!parsed.success) return reply.code(400).send({ error: 'Enter a valid, non-negative reading for at least one water meter.' });
+  const { hotWater, coldWater } = parsed.data;
+  db.prepare('INSERT INTO manual_water_readings (recorded_at, hot_water, cold_water) VALUES (?, ?, ?)').run(Date.now(), hotWater ?? null, coldWater ?? null);
+  return reply.code(201).send({ ok: true });
+});
 app.get('/api/export', privateRoute, async (_request, reply) => {
   const snapshots = db.prepare('SELECT source,first_seen AS firstSeen,last_seen AS lastSeen,content FROM snapshots ORDER BY id').all().map((row) => ({ source: row.source, firstSeen: row.firstSeen, lastSeen: row.lastSeen, chart: gunzipSync(row.content as Uint8Array).toString('utf8') }));
-  return reply.header('Content-Disposition', 'attachment; filename="heat-water-archive.json"').send({ readings: allReadings(db), snapshots });
+  return reply.header('Content-Disposition', 'attachment; filename="heat-water-archive.json"').send({ readings: allReadings(db), manualWaterReadings: manualWaterReadings(db), snapshots });
 });
 app.post('/api/push', privateRoute, async (request, reply) => {
   const parsed = subscriptionSchema.safeParse(request.body);

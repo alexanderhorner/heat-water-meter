@@ -129,3 +129,9 @@ th, td { padding: 8px; font-size: .9rem; }
 .bar-line:last-child i { background:#a0b4c3; }
 .history-fold { border:0; padding:0; margin:0 0 16px; }
 .history-fold > summary { color:var(--aqua); font-weight:650; padding:10px 0; }
+
+.manual-water { margin-top: 16px; padding: 18px; }
+.manual-water > p { margin-top: 5px; }
+.manual-water form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 14px 0; }
+.manual-water label { display: grid; flex: 1 1 170px; gap: 6px; min-width: 0; }
+.manual-water td { overflow-wrap: anywhere; }
