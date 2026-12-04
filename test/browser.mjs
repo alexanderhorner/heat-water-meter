@@ -163,6 +163,12 @@ try {
  await page.route('**/api/dashboard',async route=>{
    const response = await route.fetch();
    const data = await response.json();
+   const hot = { scope:'test',metric:'hotWater',period:'2026-10',unit:'kWh',label:'Hot water' };
+   data.readings.push(
+     {...hot,series:'hotWater:monthly',value:42,role:'usage'},
+     {...hot,series:'hotWater:building-own',unit:'kWh je Nutzeinheit',value:42,role:'comparison'},
+     {...hot,series:'hotWater:building-average',unit:'kWh je Nutzeinheit',value:60,role:'comparison'},
+   );
    data.manualWaterReadings = [
      {id:2,recordedAt:Date.UTC(2026,11,8),hotWater:14.25,coldWater:36},
      {id:1,recordedAt:Date.UTC(2026,11,1),hotWater:12,coldWater:30},
@@ -173,8 +179,10 @@ try {
  await page.goto(base+'/#overview');
  await page.reload();
  await page.getByLabel('Billing month').selectOption('2026-10');
+ await page.locator('.utility-1').getByText('€2.08 below expected').waitFor();
+ await page.getByRole('heading',{name:'Water heating energy kWh'}).waitFor();
  await page.getByText('Estimated cost · partial coverage').waitFor();
- assert.match(await page.locator('.utility').filter({has:page.getByRole('heading',{name:'Electricity',exact:true})}).innerText(),/Full month pending/);
+ assert.match(await page.locator('.utility').filter({has:page.getByRole('heading',{name:'Electricity',exact:true})}).innerText(),/Month needs a closing reading/);
  await page.getByRole('link',{name:'Trends',exact:true}).click();
  await page.getByRole('link',{name:'Electricity',exact:true}).click();
  await page.getByRole('table',{name:'Consumption between meter readings'}).getByRole('cell',{name:'50',exact:true}).waitFor();

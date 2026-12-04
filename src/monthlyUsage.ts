@@ -63,7 +63,7 @@ export function monthlyUsage(dashboard:Dashboard, readings:Reading[], month:stri
     if (pair) {
       if (!pair.weatherAdjusted && unit.test(pair.average.unit.trim())) return pair.average.value;
       const actual=get(period);
-      if (metric==='heat' && actual!==undefined && pair.own.value>0) return actual*pair.average.value/pair.own.value;
+      if ((metric==='heat' || (metric==='hotWater' && unit.test('kWh') && /kwh/i.test(pair.average.unit))) && actual!==undefined && pair.own.value>0) return actual*pair.average.value/pair.own.value;
     }
     return metric==='heat'?get(offsetMonth(period,-12)):recent(get,period);
   };
@@ -76,11 +76,17 @@ export function monthlyUsage(dashboard:Dashboard, readings:Reading[], month:stri
       const hotEnergy=index===1?kwh('hotWater',period):undefined;
       const actual=index===0?heat(period):index===3?electricity(period):waterValue(period);
       const compare=index===0?expected('heat',/^kwh$/i,heat,period):index===3?recent(electricity,period):expected(metric,volume,waterValue,period);
+      const energyExpected=hotEnergy===undefined?undefined:expected('hotWater',/^kwh$/i,p=>kwh('hotWater',p),period);
       const hotRate=reference.hotWaterKwh*heatRate;
       const price=(v:number)=>index===3?electricityPrice(v):v*(index===0?heatRate:waterRate+(index===1?hotRate:0));
       const cost=actual===undefined ? (hotEnergy===undefined?undefined:hotEnergy*heatRate) :
         index===1 && hotEnergy!==undefined ? actual*waterRate+hotEnergy*heatRate : price(actual);
-      return {period,actual,expected:compare,cost,expectedCost:compare===undefined?undefined:price(compare), hotEnergy};
+      let expectedCost=compare===undefined?undefined:price(compare);
+      if (index===1 && hotEnergy!==undefined) {
+        expectedCost=energyExpected===undefined ? undefined : actual===undefined ? energyExpected*heatRate :
+          compare===undefined ? undefined : compare*waterRate+energyExpected*heatRate;
+      }
+      return {period,actual,expected:compare,cost,expectedCost,hotEnergy,energyExpected};
     });
     return {label,unit:index===1||index===2?'m³':'kWh',points};
   });

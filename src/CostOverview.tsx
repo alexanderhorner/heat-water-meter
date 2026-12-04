@@ -7,7 +7,7 @@ import type { Dashboard, Reading } from './model';
 const date = new Intl.DateTimeFormat('en-GB',{month:'short',year:'numeric',timeZone:'UTC'});
 const fmt = (period:string)=>date.format(new Date(period+'-01T00:00:00Z'));
 const number = new Intl.NumberFormat('en',{maximumFractionDigits:2});
-const difference = (value:number) => Math.abs(value)<.005 ? 'On expectation' : money(Math.abs(value))+(value>0?' above expected':' below expected');
+const difference = (value:number) => Math.abs(value)<.005 ? 'In line with expected' : money(Math.abs(value))+(value>0?' above expected':' below expected');
 
 export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:Reading[]}) {
   const current=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit'}).format(new Date());
@@ -17,31 +17,48 @@ export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:
   const series=monthlyUsage(dashboard,readings,month);
   const rows=series.map(item=>({...item,...item.points[5]}));
   const priced=rows.filter(row=>row.cost!==undefined);
-  const complete=priced.filter(row=>row.actual!==undefined);
   const compared=priced.filter(row=>row.expectedCost!==undefined);
   const total=priced.reduce((sum,row)=>sum+row.cost!,0);
-  const expectedTotal=compared.reduce((sum,row)=>sum+row.expectedCost!,0);
-  const delta=compared.reduce((sum,row)=>sum+row.cost!-row.expectedCost!,0);
+  const comparableCost=compared.reduce((sum,row)=>sum+row.cost!,0);
+  const expected=compared.reduce((sum,row)=>sum+row.expectedCost!,0);
+  const delta=comparableCost-expected;
+  const coverage=rows.every(row=>row.actual!==undefined);
+  const installment = dashboard.eonSchedule?.rows.find(row=>row.date.startsWith(month+'-'));
+  const energy=series[1].points.map(point=>({...point,actual:point.hotEnergy,expected:point.energyExpected}));
+  const charts=[...series,...(energy.some(point=>point.actual!==undefined)?[{label:'Water heating energy',unit:'kWh',points:energy}]:[])];
+  const visibleCharts=charts.filter(item=>item.points.some(point=>point.actual!==undefined || point.expected!==undefined));
   return <div className="cost-overview">
-    <section className="cost-hero"><div><p>{complete.length===rows.length?'Total estimated cost':'Estimated cost · partial coverage'}</p>
-      <strong>{priced.length?money(total):'—'}</strong>
-      {compared.length>0 && <p>{money(expectedTotal)} expected{compared.length<rows.length && ' for compared utilities'}</p>}
-      <div className="cost-signal">{compared.length ? difference(delta)+(compared.length<rows.length?' · '+compared.length+' compared':'') : 'Expectation pending'}</div></div>
-      <label>Billing month<select value={month} onChange={event=>setMonth(event.target.value)}>{Array.from({length:24},(_,i)=>offsetMonth(last,-i)).concat(initial<offsetMonth(last,-23)?[initial]:[]).map(p=><option key={p} value={p}>{fmt(p)}</option>)}</select></label>
+    <section className="cost-hero">
+      <div><p>{coverage?'Total estimated cost':'Estimated cost · partial coverage'}</p><strong>{priced.length?money(total):'—'}</strong>
+        {compared.length>0 && <span className={'cost-signal '+(delta>0?'cost-over':'')}>{delta>0?'↑ ':delta<0?'↓ ':''}{difference(delta)}</span>}
+      </div>
+      <div className="cost-hero-side">
+        <label>Billing month<select value={month} onChange={event=>setMonth(event.target.value)}>{Array.from({length:24},(_,i)=>offsetMonth(last,-i)).concat(initial<offsetMonth(last,-23)?[initial]:[]).map(p=><option key={p} value={p}>{fmt(p)}</option>)}</select></label>
+        {compared.length>0 && <div className="cost-match">
+          <small>{compared.map(row=>row.actual===undefined&&row.hotEnergy!==undefined?'Water heating':row.label).join(' + ')}</small>
+          {([['Used',comparableCost],['Expected',expected]] as const).map(([label,value])=><div key={label}><span>{label}</span><b>{money(value)}</b><progress aria-label={label} max={Math.max(1,expected,comparableCost)} value={value}/></div>)}
+        </div>}
+      </div>
     </section>
-    <div className="utility-grid">{rows.map(row=><section className="panel utility" key={row.label}>
-      <h2>{row.label}</h2><strong>{row.cost===undefined?'—':money(row.cost)}</strong>
-      <span>{row.actual===undefined?(row.hotEnergy===undefined?'Full month pending':number.format(row.hotEnergy)+' kWh · heating only'):number.format(row.actual)+' '+row.unit}</span>
-      <small className={row.cost!==undefined && row.expectedCost!==undefined && row.cost>row.expectedCost?'over':'under'}>{row.cost!==undefined && row.expectedCost!==undefined ? difference(row.cost-row.expectedCost) : 'Expectation pending'}</small>
+    <div className="overview-section"><h2>Cost breakdown</h2><a href="#meters">Meter readings →</a></div>
+    <div className="utility-grid">{rows.map((row,index)=><section className={'panel utility utility-'+index} key={row.label}>
+      <h3>{row.label}</h3>
+      {row.cost===undefined?<><span className="utility-gap">—</span><small>{index===3?'Month needs a closing reading':row.expected!==undefined?number.format(row.expected)+' '+row.unit+' expected':'No full-month usage'}</small></>:<>
+        <strong>{money(row.cost)}</strong>
+        <span>{row.actual===undefined?number.format(row.hotEnergy!)+' kWh · water heating':number.format(row.actual)+' '+row.unit}</span>
+        {row.expectedCost!==undefined ? <small className={row.cost>row.expectedCost?'over':'under'}>{difference(row.cost-row.expectedCost)}</small> :
+          index===3 && installment && <small>vs {money(installment.cents/100)} scheduled · {money(Math.abs(row.cost-installment.cents/100))} {row.cost>installment.cents/100?'over':'under'}</small>}
+      </>}
     </section>)}</div>
-    <header className="usage-history-heading"><h2>Usage history</h2><div className="usage-key"><span>Actual</span><span>Expected</span></div></header>
-    <div className="utility-grid history-grid">{[...series,...(series[1].points.some(p=>p.hotEnergy!==undefined)?[{label:'Water heating energy',unit:'kWh',points:series[1].points.map(p=>({...p,actual:p.hotEnergy,expected:undefined}))}]:[])].map(item=>{
+    <header className="usage-history-heading"><h2>Usage history</h2><div className="usage-key"><span>Usage</span><span>Expected</span></div></header>
+    <div className="utility-grid history-grid">{visibleCharts.map(item=>{
       const peak=Math.max(1,...item.points.flatMap(point=>[point.actual??0,point.expected??0]));
-      return <section className="panel utility-history" key={item.label}><h3>{item.label} <small>{item.unit}</small></h3>
-        <div className="utility-bars">{item.points.map(point=><div key={point.period} tabIndex={0} title={fmt(point.period)+' · '+(point.actual===undefined?'Pending':number.format(point.actual)+' '+item.unit)+(point.expected===undefined?'':' · Expected '+number.format(point.expected)+' '+item.unit)} aria-label={fmt(point.period)+' actual '+(point.actual??'pending')+' expected '+(point.expected??'pending')+' '+item.unit}>
+      return <section className="panel utility-history" key={item.label}><h3>{item.label} <small>{item.unit}</small></h3><div className="chart-reading">{item.points[5].actual!==undefined && <strong>{number.format(item.points[5].actual!)} {item.unit}</strong>}{item.points[5].expected!==undefined && <small>{number.format(item.points[5].expected!)} expected</small>}</div>
+        <div className="utility-bars">{item.points.map(point=><div key={point.period} tabIndex={0} title={fmt(point.period)+' · '+(point.actual===undefined?'No usage':number.format(point.actual)+' '+item.unit)+(point.expected===undefined?'':' · Expected '+number.format(point.expected)+' '+item.unit)} aria-label={fmt(point.period)+' usage '+(point.actual??'unavailable')+' expected '+(point.expected??'unavailable')+' '+item.unit}>
           <div className="utility-column">{[point.actual,point.expected].map((value,index)=><i key={index} style={{height:value===undefined?0:Math.max(2,value/peak*100)+'%'}}/>)}</div><span>{fmt(point.period).split(' ')[0]}</span></div>)}</div>
       </section>;
     })}</div>
-    <details className="price-notes"><summary>Periods and expectations</summary><p>Closed calendar months. Meter estimates require readings covering the entire month and allocate usage between readings by day. Heating uses the building benchmark or the same month last year. Water uses comparable building values or recent daily usage. Electricity uses recent complete months, with fixed charges included. Contract credits appear under Electricity trends.</p></details>
+    {visibleCharts.length===0 && <p className="empty">No full-month readings in this range.</p>}
+    <details className="price-notes"><summary>Periods and expectations</summary><p>Closed calendar months. Meter estimates require readings covering the entire month and allocate usage between readings by day. Heating uses the building benchmark or the same month last year. Water heating uses the building benchmark where available. Water volume and electricity can use recent comparable months. Fixed electricity charges are included.</p></details>
   </div>;
 }
