@@ -37,3 +37,9 @@ The health timer records readiness, worker heartbeat, available space and public
 Database backups go to `/var/lib/heat-water-meter/backup-*.sqlite` and rotate after seven copies. They contain private data and authentication state. Keep an encrypted copy off the VPS if you need recovery from VPS loss. The app keeps archived values available when the source is offline.
 
 BRUNATA publishes its resident data cadence and account options in its [official BRUdirekt help](https://www.brunata-metrona.de/bewohner/verbrauch-und-abrechnung/unterjaehrige-verbrauchsinformation-uvi/nutzerhilfe-zur-uvi/).
+
+## Estimated costs
+
+The private dashboard estimates euros for consumption, meter intervals, daily pace, and building comparisons. “How costs are estimated” lists the active assumptions and reference sources. Cumulative meter totals need an earlier reading of the same meter to establish a cost. Hot-water volume includes the water, sewerage and estimated energy to heat it. Adding the separate heating-energy estimate would count that energy twice.
+
+Household-specific rates live in `prices.json` in the private meter data directory. The dashboard reads it on each refresh. Keep it readable only by the service account and replace it atomically. All rates are gross euros. The optional `electricity` array takes a `from` date (inclusive), optional `until` date (exclusive), `perKwh`, `annualBase`, and a short `source` label. The optional `water` object accepts `perM3` for combined drinking water and wastewater and a `source`. The optional `heat` object accepts `perKwh` and a `source`. Uncovered periods use the reference rates shown in the app.

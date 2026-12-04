@@ -4,7 +4,7 @@ import staticFiles from '@fastify/static';
 import rateLimit from '@fastify/rate-limit';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { existsSync, statfsSync } from 'node:fs';
+import { existsSync, statfsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { z } from 'zod';
 import { authRoutes } from './auth.ts';
@@ -89,11 +89,23 @@ app.get('/api/health', async (_request, reply) => {
   const ok = Date.now() - heartbeat < 10 * 60_000 && disk.bavail * disk.bsize >= 96 * 1024 * 1024;
   return reply.code(ok ? 200 : 503).send({ ok });
 });
+const rate = z.number().finite().nonnegative();
+const priceSchema = z.object({
+  electricity: z.array(z.object({ from: z.iso.date(), until: z.iso.date().optional(), perKwh: rate, annualBase: rate, source:z.string() })).optional(),
+  water: z.object({ perM3:rate, source:z.string() }).optional(),
+  heat: z.object({ perKwh:rate, source:z.string() }).optional(),
+});
+const priceFile = resolve(dataDir, 'prices.json');
+function configuredPrices() {
+  return existsSync(priceFile) ? priceSchema.parse(JSON.parse(readFileSync(priceFile,'utf8'))) : {};
+}
+
 app.get('/api/dashboard', privateRoute, async (): Promise<Dashboard> => {
   const readings = allReadings(db);
   const key = (r: typeof readings[number]) => [r.scope, r.series.replace(/:estimate$/, ''), r.period, r.unit].join('\0');
   const published = new Set(readings.filter((r) => r.role !== 'estimate').map(key));
   return {
+    prices: configuredPrices(),
     readings: readings.filter((r) => r.role !== 'estimate' || !published.has(key(r))),
     electricityReadings: electricityReadings(db, 10),
     eonReadings: eonReadings(db, 40),

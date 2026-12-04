@@ -94,3 +94,5 @@ td,th { padding:12px 9px;border-bottom:1px solid var(--line) }thead th { backgro
 table caption {text-align:left;font-weight:650;margin-top:8px}.brief-panel .table-scroll {width:100%}
 .brief-panel>div .brief-number {display:block}
 @media(max-width:720px){.brief-hero p:not(.brief-kicker){display:none}.brief-hero .hero-link{margin-top:0}.brief-hero h2{margin-bottom:8px}.brief-hero{padding:18px}}
+.cost {display:block;color:#356454;font-size:.86rem;font-weight:600;line-height:1.55;font-variant-numeric:tabular-nums}
+.price-notes {font-size:.87rem;color:var(--muted);max-width:76ch}.price-notes summary{color:var(--ink);font-weight:650}.price-notes dt{margin-top:12px;font-weight:650;color:var(--ink)}.price-notes p{margin-block:8px}

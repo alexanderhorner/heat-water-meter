@@ -49,6 +49,7 @@ export interface EonStatus {
 }
 
 export interface Dashboard {
+  prices?: import('./pricing.ts').Prices;
   eonReadings: EonReading[];
   electricityReadings: ElectricityReading[];
   readings: Reading[];

@@ -1,0 +1,23 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { electricityCost, readingPrice, reference } from '../src/pricing.ts';
+
+test('splits consumption and standing charges across a tariff change',()=>{
+  const prices = {electricity:[{from:'2026-02-01',perKwh:.25,annualBase:365,source:'Synthetic tariff'}]};
+  const cost=electricityCost(prices,100,Date.parse('2026-01-31'),Date.parse('2026-02-02'));
+  assert.equal(cost,50*reference.electricity+12.5+1);
+  assert.equal(electricityCost(prices,-1,0,1),undefined);
+});
+
+test('retains the benchmark denominator and distinguishes water from its heating energy',()=>{
+  const prices={water:{perM3:4,source:'Fixture'},heat:{perKwh:.1,source:'Fixture'}};
+  assert.equal(readingPrice(prices,{metric:'heat',value:4,unit:'kWh je m²'}),'≈ €0.40/m²');
+  assert.equal(readingPrice(prices,{metric:'hotWater',value:1,unit:'m³'}),'≈ €9.23');
+  assert.equal(readingPrice(prices,{metric:'coldWater',value:1,unit:'m³'}),'≈ €4.00');
+  assert.equal(readingPrice(prices,{metric:'hotWater',value:1,unit:'kWh'}),'≈ €0.10');
+});
+
+test('prices archived water and heat quantities without changing counts or dates',async()=>{
+  const {pricedNotice}=await import('../src/pricing.ts');
+  assert.equal(pricedNotice({}, {title:'Weekly report',kind:'weekly',body:'2 readings. Heating 100 kWh · Cold water 2 m³'}),'2 readings. Heating 100 kWh (≈ €11.58) · Cold water 2 m³ (≈ €9.54)');
+});

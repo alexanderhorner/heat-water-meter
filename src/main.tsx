@@ -1,3 +1,5 @@
+import { Pricing, PriceNotes, useReadingPrice } from './PriceNotes';
+import { electricityCost, money, pricedNotice } from './pricing';
 import { Power, UsageBrief } from "./UsageBrief";
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -92,6 +94,7 @@ function Login({ needsSetup, onSignIn }: { needsSetup: boolean; onSignIn: () => 
 }
 
 function ReadingExplorer({ data }: { data: Reading[] }) {
+  const price = useReadingPrice();
   const [selection, select] = useState('');
   const periods = [...new Set(data.map((row) => row.period))].sort().reverse();
   const latestPublished = data.find((row) => row.role === 'usage')?.period;
@@ -109,7 +112,7 @@ function ReadingExplorer({ data }: { data: Reading[] }) {
     else group.published = row;
     groups.set(key, group);
   }
-  const value = (row?: Reading) => row ? `${amount.format(row.value)} ${row.unit}` : '—';
+  const value = (row?: Reading) => row ? `${amount.format(row.value)} ${row.unit} ${price(row)}` : '—';
   return <section className="panel explorer">
     <header className="section-header"><div><h2 id="detail-title">Monthly detail</h2><p>Usage and comparison readings for one month.</p></div>
       <label>Reading month <select value={period} onChange={(event) => select(event.target.value)}>{periods.map((id) => <option key={id} value={id}>{fmtMonth(id)}</option>)}</select></label>
@@ -121,6 +124,7 @@ function ReadingExplorer({ data }: { data: Reading[] }) {
 }
 
 function Chart({ data }: { data: Reading[] }) {
+  const price = useReadingPrice();
   const [selection, setSelection] = useState('');
   const [range, setRange] = useState('12');
   const [compare, setCompare] = useState(false);
@@ -159,8 +163,8 @@ function Chart({ data }: { data: Reading[] }) {
   return <section className="panel chart" aria-labelledby="history-title"><header className="section-header"><div><h2 id="history-title">Usage history</h2><p>{visible.length ? `${fmtMonth(months[0])} – ${fmtMonth(visible[visible.length - 1].period)}` : 'Monthly readings from BRUNATA'}</p></div><div className="chart-controls"><select aria-label="Usage series" value={key} onChange={(e) => setSelection(e.target.value)} disabled={!options.length}>{options.length ? options.map(([id, rows]) => <option key={id} value={id}>{rows.find((r) => r.role !== 'estimate')?.label ?? rows[0].label.replace(' · BRUNATA estimate', '')} ({rows[0].unit})</option>) : <option value="">No readings</option>}</select><select aria-label="Time range" value={range} onChange={(e) => setRange(e.target.value)}><option value="6">6 months</option><option value="12">12 months</option><option value="all">All time</option></select></div></header>
   {last && visible.length ? <><dl className="range-stats">
     <div><dt>Published months</dt><dd>{published.length}</dd></div>
-    <div><dt>Monthly average</dt><dd>{published.length ? `${amount.format(total / published.length)} ${last.unit}` : '—'}</dd></div>
-    <div><dt>Highest published</dt><dd>{peak ? `${amount.format(peak.value)} ${peak.unit}` : '—'} {peak && <small>{fmtMonth(peak.period)}</small>}</dd></div>
+    <div><dt>Monthly average</dt><dd>{published.length ? `${amount.format(total / published.length)} ${last.unit} ${price({...last,value:total/published.length})}` : '—'}</dd></div>
+    <div><dt>Highest published</dt><dd>{peak ? `${amount.format(peak.value)} ${peak.unit} ${price(peak)}` : '—'} {peak && <small>{fmtMonth(peak.period)}</small>}</dd></div>
   </dl><div className="plot"><svg viewBox="0 0 680 250" role="img" aria-label={`${last.label} monthly usage chart`}>
     {ticks.map((n, i) => <g key={i}><line x1="61" x2="668" y1={y(n)} y2={y(n)} className="grid-line" /><text x="52" y={y(n) + 4} textAnchor="end">{amount.format(n)}</text></g>)}
     {slots.map(({ period, readings, prior }, i) => {
@@ -170,12 +174,12 @@ function Chart({ data }: { data: Reading[] }) {
       return <g key={period}>
         {readings.map((row, j) => <rect key={row.role} className={row.role === 'estimate' ? 'estimate-bar' : row.metric === 'heat' ? 'heat-bar' : 'water-bar'}
           x={x + (j - readings.length / 2) * width} y={Math.min(y(0), y(row.value))} width={width} height={Math.max(2, Math.abs(y(0) - y(row.value)))} rx="3">
-          <title>{fmtMonth(period)} · {amount.format(row.value)} {row.unit} · {row.role === 'estimate' ? 'Estimate' : 'Published'}</title></rect>)}
-        {prior && <circle cx={x} cy={y(prior.value)} r="4" className="prior-point"><title>{fmtMonth(prior.period)} · {amount.format(prior.value)} {prior.unit}</title></circle>}
+          <title>{fmtMonth(period)} · {amount.format(row.value)} {row.unit} · {price(row)} · {row.role === 'estimate' ? 'Estimate' : 'Published'}</title></rect>)}
+        {prior && <circle cx={x} cy={y(prior.value)} r="4" className="prior-point"><title>{fmtMonth(prior.period)} · {amount.format(prior.value)} {prior.unit} · {price(prior)}</title></circle>}
         {i % Math.max(1, Math.ceil(slots.length / 8)) === 0 && <text x={x} y="238" textAnchor="middle">{shortMonth.format(date)} ’{period.slice(2,4)}</text>}
       </g>;
     })}
-  </svg></div><div className="plot-footer"><p className="legend"><span style={{background: last.metric === 'heat' ? 'var(--amber)' : 'var(--aqua)'}} aria-hidden="true" /> Published values {visible.some((r) => r.role === 'estimate') && <><span className="estimate-swatch" aria-hidden="true" /> BRUNATA estimates</>}{compare && <><span className="prior-swatch" />Prior year</>}</p><label><input type="checkbox" checked={compare} onChange={event => setCompare(event.target.checked)} /> Compare prior year</label></div><details><summary>View values</summary><div className="table-scroll"><table><thead><tr><th>Period</th><th>Value</th><th>Source</th>{compare && <th>Prior year published</th>}</tr></thead><tbody>{[...visible].reverse().map((r) => <tr key={r.period + r.role}><td>{fmtMonth(r.period)}</td><td>{amount.format(r.value)} {r.unit}</td><td>{r.role === 'estimate' ? 'BRUNATA estimate' : 'Published'}</td>{compare && <td>{publishedByMonth.has(offsetMonth(r.period, -12)) ? amount.format(publishedByMonth.get(offsetMonth(r.period, -12))!.value) + ' ' + r.unit : '—'}</td>}</tr>)}</tbody></table></div></details></> : <p className="empty">The first successful BRUNATA sync will populate this chart.</p>}</section>;
+  </svg></div><div className="plot-footer"><p className="legend"><span style={{background: last.metric === 'heat' ? 'var(--amber)' : 'var(--aqua)'}} aria-hidden="true" /> Published values {visible.some((r) => r.role === 'estimate') && <><span className="estimate-swatch" aria-hidden="true" /> BRUNATA estimates</>}{compare && <><span className="prior-swatch" />Prior year</>}</p><label><input type="checkbox" checked={compare} onChange={event => setCompare(event.target.checked)} /> Compare prior year</label></div><details><summary>View values</summary><div className="table-scroll"><table><thead><tr><th>Period</th><th>Value</th><th>Source</th>{compare && <th>Prior year published</th>}</tr></thead><tbody>{[...visible].reverse().map((r) => <tr key={r.period + r.role}><td>{fmtMonth(r.period)}</td><td>{amount.format(r.value)} {r.unit}<small className="cost">{price(r)}</small></td><td>{r.role === 'estimate' ? 'BRUNATA estimate' : 'Published'}</td>{compare && <td>{publishedByMonth.has(offsetMonth(r.period, -12)) ? amount.format(publishedByMonth.get(offsetMonth(r.period, -12))!.value) + ' ' + r.unit + ' '+price(publishedByMonth.get(offsetMonth(r.period, -12))!) : '—'}</td>}</tr>)}</tbody></table></div></details></> : <p className="empty">The first successful BRUNATA sync will populate this chart.</p>}</section>;
 }
 
 function SyncBadge({ sync }: { sync: Dashboard['sync'] }) {
@@ -193,6 +197,7 @@ function difference(value: number, baseline: number, unit: string) {
 const meterAmount = new Intl.NumberFormat('en', { maximumSignificantDigits: 21 });
 
 function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manualWaterReadings']; onSave: () => void }) {
+  const price = useReadingPrice();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
 
@@ -226,7 +231,7 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
   const display = (value: number | null) => value === null ? '—' : meterAmount.format(value);
   return <section className="panel manual-water" aria-labelledby="manual-water-title">
     <h2 id="manual-water-title">Manual water readings</h2>
-    <p>Enter the total shown on either meter or both.</p>
+    <p>Enter the total shown on either meter or both. Costs below cover consumption since the previous reading of that meter.</p>
     <form onSubmit={save}>
       <label>Hot water meter (m³)<input name="hotWater" type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
       <label>Cold water meter (m³)<input name="coldWater" type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
@@ -235,11 +240,14 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
     {feedback && <p className={feedback.error ? 'error' : undefined} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
     {readings.length>0 && <dl className="range-stats">{(['hotWater','coldWater'] as const).map(metric=>{
       const interval = waterIntervals(readings,metric)[0];
-      return <div key={metric}><dt>{metric==='hotWater'?'Hot':'Cold'} water consumed</dt><dd>{interval ? meterAmount.format(interval.volume)+' m³':'—'}</dd><small>{interval ? when(interval.start)+' – '+when(interval.end) : 'Needs two comparable readings'}</small></div>;
+      return <div key={metric}><dt>{metric==='hotWater'?'Hot':'Cold'} water consumed</dt><dd>{interval ? meterAmount.format(interval.volume)+' m³ · '+price({metric,unit:'m³',value:interval.volume}):'—'}</dd><small>{interval ? when(interval.start)+' – '+when(interval.end) : 'Needs two comparable readings'}</small></div>;
     })}</dl>}
     {readings.length > 0 && <div className="table-scroll"><table aria-label="Recent manual water readings">
       <thead><tr><th scope="col">Recorded</th><th scope="col">Hot (m³)</th><th scope="col">Cold (m³)</th></tr></thead>
-      <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td><td>{display(row.hotWater)}</td><td>{display(row.coldWater)}</td></tr>)}</tbody>
+      <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td>{(['hotWater','coldWater'] as const).map(metric=>{
+        const interval=waterIntervals(readings,metric).find(item=>item?.end===row.recordedAt);
+        return <td key={metric}>{display(row[metric])}{interval && <small className="cost">{price({metric,unit:'m³',value:interval.volume})}</small>}</td>;
+      })}</tr>)}</tbody>
     </table></div>}
   </section>;
 }
@@ -328,24 +336,32 @@ function EonConnection({ refresh }: { refresh: () => void }) {
   </section>;
 }
 
-function ElectricityReadings({ readings, imported }: { readings: Dashboard['electricityReadings']; imported: Dashboard['eonReadings'] }) {
+function ElectricityReadings({ readings, imported, prices }: { prices:Dashboard['prices']; readings: Dashboard['electricityReadings']; imported: Dashboard['eonReadings'] }) {
+  function intervalPrice(points:{time:number;value:number}[],time:number,value:number) {
+    const current=points.filter(p=>p.time===time);
+    const before=points.filter(p=>p.time<time).sort((a,b)=>b.time-a.time)[0];
+    if (!before || current.some(p=>p.value!==value) || points.some(p=>p.time===before.time && p.value!==before.value)) return '—';
+    const cost=electricityCost(prices??{},value-before.value,before.time,time);
+    return cost===undefined?'—':'≈ '+money(cost);
+  }
   return <section className="panel manual-water" aria-labelledby="electricity-title">
     <h2 id="electricity-title">Electricity meter readings</h2>
     {imported.length > 0 && <div className="table-scroll"><table aria-label="Readings imported from E.ON">
-      <thead><tr><th scope="col">E.ON reading date</th><th scope="col">Meter total (kWh)</th><th scope="col">Reason</th></tr></thead>
+      <thead><tr><th scope="col">E.ON reading date</th><th scope="col">Meter total (kWh)</th><th scope="col">Interval cost</th><th scope="col">Reason</th></tr></thead>
       <tbody>{imported.map((row) => <tr key={JSON.stringify([row.meter, row.date, row.kwh, row.reason])}>
-        <td><time dateTime={row.date}>{eonDate.format(new Date(row.date))}</time></td><td>{meterAmount.format(row.kwh)}</td><td>{row.reason}</td>
+        <td><time dateTime={row.date}>{eonDate.format(new Date(row.date))}</time></td><td>{meterAmount.format(row.kwh)}</td><td>{intervalPrice(imported.filter(p=>p.meter===row.meter).map(p=>({time:Date.parse(p.date),value:p.kwh})),Date.parse(row.date),row.kwh)}</td><td>{row.reason}</td>
       </tr>)}</tbody>
     </table></div>}
     <div className="actions"><EonLink url={eonMeterUrl}>Enter Zählerstand on E.ON</EonLink></div>
     {readings.length > 0 && <div className="table-scroll"><table aria-label="Recent electricity meter readings">
-      <thead><tr><th scope="col">Recorded</th><th scope="col">Meter total (kWh)</th></tr></thead>
-      <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td><td>{meterAmount.format(row.kwh)}</td></tr>)}</tbody>
+      <thead><tr><th scope="col">Recorded</th><th scope="col">Meter total (kWh)</th><th scope="col">Interval cost</th></tr></thead>
+      <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td><td>{meterAmount.format(row.kwh)}</td><td>{intervalPrice(readings.map(p=>({time:p.recordedAt,value:p.kwh})),row.recordedAt,row.kwh)}</td></tr>)}</tbody>
     </table></div>}
   </section>;
 }
 
 function Benchmarks({readings}: {readings:Reading[]}) {
+  const price = useReadingPrice();
   const usage = readings.filter(r => r.role === 'usage');
   const cards = [{ metric: 'heat', label: 'Heating', icon: 'heat' }, { metric: 'hotWater', label: 'Hot water', icon: 'water' }, { metric: 'coldWater', label: 'Cold water', icon: 'water' }] as const;
   return <div className="metrics">{cards.map(({ metric, label, icon }) => {
@@ -356,15 +372,15 @@ function Benchmarks({readings}: {readings:Reading[]}) {
     return <section className={`panel glance ${metric}`} key={metric}>
       <header><span className={`icon-tile ${metric === 'heat' ? 'amber' : 'aqua'}`}><Icon name={icon} /></span><h2>{label}</h2></header>
       <p className="metric-value">{row ? amount.format(row.value) : '—'} {row && <small>{row.unit}</small>}</p>
-      <p className="metric-note">{row ? fmtMonth(row.period) : 'Awaiting published usage'}</p>
-      {row && previous && <p className="annual-change">{difference(row.value, previous.value, row.unit)} vs {fmtMonth(previous.period)}</p>}
+      {row && <small className="cost">{price(row)}</small>}<p className="metric-note">{row ? fmtMonth(row.period) : 'Awaiting published usage'}</p>
+      {row && previous && <p className="annual-change">{difference(row.value, previous.value, row.unit)} ({price({...row,value:Math.abs(row.value-previous.value)})}) vs {fmtMonth(previous.period)}</p>}
       {pair ? <div className="benchmark">
         <strong>{difference(pair.own.value, pair.average.value, pair.own.unit)} vs building</strong>
         <p className="metric-note">{fmtMonth(pair.own.period)}{pair.weatherAdjusted && ' · weather-adjusted'}</p>
         {([[pair.own, 'Your home'], [pair.average, 'Building avg.']] as const).map(([item, name]) => {
           const reading = item;
           const maximum = Math.max(0, pair.own.value, pair.average.value);
-          return <div className="bar-line" key={String(name)}><div><span>{name}{reading.role === 'estimate' && ' (estimate)'}</span><b>{amount.format(reading.value)} {reading.unit}</b></div>
+          return <div className="bar-line" key={String(name)}><div><span>{name}{reading.role === 'estimate' && ' (estimate)'}</span><b>{amount.format(reading.value)} {reading.unit} <small>{price(reading)}</small></b></div>
             <div className="bar-track" aria-hidden="true"><i style={{width: maximum ? Math.max(0, reading.value) / maximum * 100 + '%' : '0%'}} /></div></div>;
         })}
       </div> : <p className="benchmark metric-note">Building comparison unavailable for this month</p>}
@@ -396,13 +412,13 @@ function Meters({dashboard,route,onSave}: {dashboard:Dashboard;route:string;onSa
   const electricity = route === 'meters/electricity';
   return <><header className="page-heading"><div><h1>Meter log</h1><p>Record a meter total or look up a previous reading.</p></div></header>
     <Sections active={electricity?'meters/electricity':'meters'} items={ [['meters','Water'],['meters/electricity','Electricity']] }/>
-    {electricity ? <ElectricityReadings readings={dashboard.electricityReadings} imported={dashboard.eonReadings}/> : <ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onSave}/>}</>;
+    {electricity ? <ElectricityReadings prices={dashboard.prices} readings={dashboard.electricityReadings} imported={dashboard.eonReadings}/> : <ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onSave}/>}</>;
 }
 
 function Activity({ dashboard,route }: { dashboard: Dashboard;route:string }) {
   const section = ['activity/recaps','activity/alerts'].includes(route)?route:'activity';
   const notices = dashboard.notices.filter(row => section==='activity' || (section==='activity/recaps') === (row.kind==='weekly' || row.kind==='monthly'));
-  return <><header className="page-heading"><div><h1>Reports &amp; alerts</h1><p>Usage reports, unusual readings, and connection updates.</p></div></header><Sections active={section} items={ [['activity','All updates'],['activity/recaps','Recaps'],['activity/alerts','Alerts']] }/><section className="panel activity" aria-label="Reports and alerts">{notices.length ? notices.map((notice) => <article key={notice.id}><span className="icon-tile aqua"><Icon name={notice.kind === 'anomaly' ? 'activity' : notice.kind === 'sync' ? 'clock' : 'bell'} /></span><div><h2>{notice.title}</h2><p>{notice.body}</p><time dateTime={new Date(notice.createdAt).toISOString()}>{when(notice.createdAt)}</time></div></article>) : <p className="empty">No updates in this view yet.</p>}</section></>;
+  return <><header className="page-heading"><div><h1>Reports &amp; alerts</h1><p>Usage reports, unusual readings, and connection updates.</p></div></header><Sections active={section} items={ [['activity','All updates'],['activity/recaps','Recaps'],['activity/alerts','Alerts']] }/><section className="panel activity" aria-label="Reports and alerts">{notices.length ? notices.map((notice) => <article key={notice.id}><span className="icon-tile aqua"><Icon name={notice.kind === 'anomaly' ? 'activity' : notice.kind === 'sync' ? 'clock' : 'bell'} /></span><div><h2>{notice.title}</h2><p>{pricedNotice(dashboard.prices??{},notice)}</p><time dateTime={new Date(notice.createdAt).toISOString()}>{when(notice.createdAt)}</time></div></article>) : <p className="empty">No updates in this view yet.</p>}</section></>;
 }
 
 function Settings({ dashboard, onSignOut, refresh }: { dashboard: Dashboard; onSignOut: () => void; refresh: () => void }) {
@@ -473,10 +489,10 @@ function App() {
   if (session && !session.signedIn) return <Login needsSetup={session.needsSetup} onSignIn={() => setSession({ signedIn: true, needsSetup: false })} />;
   const retry = () => { setError(''); setReload((value) => value + 1); };
   if (!dashboard) return <main className="entry"><Brand /><section className="panel entry-card"><p role="status">{error || 'Loading your dashboard…'}</p>{error && <button className="secondary" onClick={retry}>Try again</button>}</section></main>;
-  return <div className="shell"><a className="skip" href="#main-content" onClick={event=>{event.preventDefault();document.getElementById('main-content')?.focus();}}>Skip to content</a>
+  return <Pricing.Provider value={dashboard.prices ?? {}}><div className="shell"><a className="skip" href="#main-content" onClick={event=>{event.preventDefault();document.getElementById('main-content')?.focus();}}>Skip to content</a>
     <header className="mast"><div className="mast-inner"><a className="home-link" href="#overview" aria-label="Heat and Water home"><Brand/></a>
     <nav className="main-nav" aria-label="Main navigation">{Object.entries(viewNames).map(([id,label])=><a href={'#'+id} key={id} aria-current={view===id?'page':undefined}><Icon name={id}/>{label}</a>)}</nav></div></header>
-    <main className="workspace" id="main-content" tabIndex={-1}>{error && <p className="error" role="alert">{error} <button className="secondary" onClick={retry}>Try again</button></p>}{(view === 'overview' || view === 'trends') ? <Consumption dashboard={dashboard} route={route} /> : view === 'meters' ? <Meters dashboard={dashboard} route={route} onSave={retry}/> : view === 'activity' ? <Activity dashboard={dashboard} route={route} /> : <Settings dashboard={dashboard} onSignOut={locked} refresh={retry} />}</main></div>;
+    <main className="workspace" id="main-content" tabIndex={-1}>{error && <p className="error" role="alert">{error} <button className="secondary" onClick={retry}>Try again</button></p>}{(view === 'overview' || view === 'trends') ? <Consumption dashboard={dashboard} route={route} /> : view === 'meters' ? <Meters dashboard={dashboard} route={route} onSave={retry}/> : view === 'activity' ? <Activity dashboard={dashboard} route={route} /> : <Settings dashboard={dashboard} onSignOut={locked} refresh={retry} />}<PriceNotes/></main></div></Pricing.Provider>;
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

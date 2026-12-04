@@ -53,7 +53,7 @@ try {
  await page.getByRole('link',{name:'Monthly detail',exact:true}).click();
  assert.equal(await page.getByLabel('Reading month').inputValue(), '2026-10');
  await page.getByLabel('Reading month').selectOption('2026-11');
- assert.deepEqual(await page.locator('[aria-label="Monthly readings"] tbody td').allTextContents(), ['—', '96 kWh', '—']);
+ assert.deepEqual(await page.locator('[aria-label="Monthly readings"] tbody td').allTextContents(), ['—', '96 kWh ≈ €11.12', '—']);
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
  await page.setViewportSize({width:390,height:844});
  await page.getByRole('link',{name:'Meters',exact:true}).click();
