@@ -27,7 +27,7 @@ try {
  const errors=[]; page.on('pageerror',error=>errors.push(error.message));
  const dev=await page.context().newCDPSession(page);
  await dev.send('WebAuthn.enable');
- await dev.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
+ await dev.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',ctap2Version:'ctap2_1',hasPrf:true,transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
  await page.goto(base);
  await page.getByLabel('Setup code').fill('wrong');
  await page.getByRole('button',{name:'Create passkey'}).click();
@@ -89,6 +89,44 @@ try {
  await page.getByRole('heading',{name:'Source connection'}).waitFor();
  assert.equal(await page.getByRole('link',{name:'Enter Zählerstand on E.ON'}).getAttribute('href'),eonMeterUrl);
  assert.equal(await page.getByRole('link',{name:'Open Mein E.ON'}).getAttribute('href'),'https://www.eon.de/de/mein-eon.html');
+ const credentials = { email: 'meter@example.invalid', password: 'synthetic-eon-password' };
+ let eonStatus = { enabled: true, connected: false, codePending: false };
+ let connectRequests = 0;
+ await page.route('**/api/eon', route => route.fulfill({ json: eonStatus }));
+ await page.route('**/api/eon/connect', route => {
+   assert.deepEqual(route.request().postDataJSON(), credentials);
+   connectRequests++;
+   eonStatus = { ...eonStatus, connected: false, codePending: true };
+   return route.fulfill({ json: eonStatus });
+ });
+ await page.route('**/api/eon/verify', route => {
+   eonStatus = { ...eonStatus, connected: true, codePending: false };
+   return route.fulfill({ json: eonStatus });
+ });
+ await page.route('**/api/passkeys/authenticate/verify', route => {
+   assert.deepEqual(route.request().postDataJSON().clientExtensionResults, {});
+   return route.continue();
+ });
+ await page.reload();
+ await page.getByRole('button',{name:'Connect E.ON'}).click();
+ await page.getByLabel('E.ON email').fill(credentials.email);
+ await page.getByLabel('E.ON password').fill(credentials.password);
+ await page.getByRole('button',{name:'Sign in',exact:true}).click();
+ await page.getByLabel('Email verification code').fill('123456');
+ const savedEonLogin = () => page.evaluate(() => localStorage.getItem('heat-water-meter:eon-login:v1'));
+ assert.equal(await savedEonLogin(), null);
+ await page.getByRole('button',{name:'Verify and import'}).click();
+ await page.getByRole('button',{name:'Use saved E.ON login'}).waitFor();
+ const encryptedLogin = await savedEonLogin();
+ assert.ok(JSON.parse(encryptedLogin).ciphertext);
+ assert.ok(!encryptedLogin.includes(credentials.email) && !encryptedLogin.includes(credentials.password));
+ await page.reload();
+ await page.getByRole('button',{name:'Use saved E.ON login'}).click();
+ await page.getByLabel('Email verification code').fill('123456');
+ await page.getByRole('button',{name:'Verify and import'}).click();
+ await page.getByRole('button',{name:'Forget saved login'}).click();
+ assert.equal(await savedEonLogin(), null);
+ assert.equal(connectRequests, 2);
  const exported=await page.request.get(base+'/api/export'); assert.equal(exported.status(),200);
  const archive = await exported.json();
  assert.equal(archive.readings.length,10);

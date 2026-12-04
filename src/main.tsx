@@ -2,10 +2,12 @@ import { EonBalance } from './EonBalance';
 import { Pricing, PriceNotes, useReadingPrice } from './PriceNotes';
 import { electricityCost, money, pricedNotice } from './pricing';
 import { Power, UsageBrief } from "./UsageBrief";
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
+import { decryptEonLogin, encryptEonLogin, eonPasskey, readEonLogin, storeEonLogin } from './eonLogin';
+import type { EonCredentials, SavedEonLogin } from './eonLogin';
 import type { FormEvent } from 'react';
 import type { Dashboard, EonStatus, Reading } from './model.ts';
 import { buildingPair, offsetMonth, waterIntervals } from './insights.ts';
@@ -72,7 +74,7 @@ function Brand() {
 
 async function addPasskey(code?: string) {
   const optionsJSON = await api<PublicKeyCredentialCreationOptionsJSON>('passkeys/register/options', 'POST', code ? { code } : {});
-  await api('passkeys/register/verify', 'POST', await startRegistration({ optionsJSON }));
+  await api('passkeys/register/verify', 'POST', await startRegistration({ optionsJSON: { ...optionsJSON, extensions: { ...optionsJSON.extensions, prf: {} } } }));
 }
 
 function Login({ needsSetup, onSignIn }: { needsSetup: boolean; onSignIn: () => void }) {
@@ -269,6 +271,22 @@ function EonConnection({ refresh }: { refresh: () => void }) {
   const [connecting, setConnecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [saved, setSaved] = useState(readEonLogin);
+  const pendingSave = useRef<SavedEonLogin>(undefined);
+
+  function saveLogin(login?: SavedEonLogin) {
+    try {
+      storeEonLogin(login);
+      setSaved(login);
+    } catch {
+      setError(login ? 'E.ON is connected, but this browser could not save the encrypted login.' : 'This browser could not remove the saved E.ON login.');
+    }
+  }
+
+  async function unlockLogin(login?: SavedEonLogin) {
+    const options = await api<PublicKeyCredentialRequestOptionsJSON>('passkeys/authenticate/options', 'POST');
+    return eonPasskey(options, assertion => api('passkeys/authenticate/verify', 'POST', assertion), login?.credentialId);
+  }
 
   useEffect(() => {
     let mounted = true;
@@ -277,17 +295,27 @@ function EonConnection({ refresh }: { refresh: () => void }) {
     return () => { mounted = false; };
   }, []);
 
-  async function action(path: string, method = 'POST', body?: unknown) {
+  async function action(path: string, method = 'POST', body?: unknown, prepare?: () => Promise<EonCredentials>) {
     setBusy(true);
     setError('');
     try {
-      const current = await api<EonStatus>(path, method, body);
+      const current = await api<EonStatus>(path, method, prepare ? await prepare() : body);
+      if (path === 'eon/cancel' || method === 'DELETE') pendingSave.current = undefined;
+      if (method === 'DELETE' && saved) saveLogin();
+      if ((path === 'eon/connect' || path === 'eon/verify') && !current.codePending) {
+        if (current.connected && pendingSave.current) saveLogin(pendingSave.current);
+        pendingSave.current = undefined;
+      }
       setStatus(current);
       setConnecting(false);
       if (current.connected) refresh();
     } catch (failure) {
       setError(message(failure));
-      try { setStatus(await api<EonStatus>('eon')); } catch { /* retain the action error */ }
+      try {
+        const current = await api<EonStatus>('eon');
+        if (!current.codePending) pendingSave.current = undefined;
+        setStatus(current);
+      } catch { /* retain the action error */ }
     } finally {
       setBusy(false);
     }
@@ -302,8 +330,14 @@ function EonConnection({ refresh }: { refresh: () => void }) {
     } else {
       const password = form.elements.namedItem('password') as HTMLInputElement;
       const body = { email: String(values.get('email')).trim(), password: password.value };
-      password.value = '';
-      void action('eon/connect', 'POST', body);
+      pendingSave.current = undefined;
+      void action('eon/connect', 'POST', undefined, async () => {
+        if (values.has('remember')) {
+          const { key, credentialId } = await unlockLogin();
+          pendingSave.current = await encryptEonLogin(body, key, credentialId);
+        }
+        return body;
+      });
     }
   }
 
@@ -317,6 +351,7 @@ function EonConnection({ refresh }: { refresh: () => void }) {
       {status.codePending ? <label>Email verification code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required disabled={busy} /></label> : <>
         <label>E.ON email<input name="email" type="email" autoComplete="username" required disabled={busy} /></label>
         <label>E.ON password<input name="password" type="password" autoComplete="current-password" required disabled={busy} /></label>
+        <label className="eon-remember"><input name="remember" type="checkbox" defaultChecked disabled={busy} /> Save encrypted with a passkey in this browser</label>
       </>}
       <div className="actions">
         <button className="primary" type="submit" disabled={busy}>{status.codePending ? 'Verify and import' : 'Sign in'}</button>
@@ -324,8 +359,13 @@ function EonConnection({ refresh }: { refresh: () => void }) {
       </div>
     </form>}
     {error && <p className="error" role="alert">{error}</p>}
-    {busy && <p role="status">Contacting E.ON…</p>}
+    {busy && <p role="status">Working on your E.ON connection…</p>}
     <div className="actions">
+      {status?.enabled && !status.codePending && !connecting && saved && <button className="primary" disabled={busy} onClick={() => {
+        pendingSave.current = undefined;
+        void action('eon/connect', 'POST', undefined, async () => decryptEonLogin(saved, (await unlockLogin(saved)).key));
+      }}>Use saved E.ON login</button>}
+      {saved && !status?.codePending && !connecting && <button className="secondary" disabled={busy} onClick={() => { setError(''); saveLogin(); }}>Forget saved login</button>}
       {status?.enabled && !status.codePending && !connecting && <button className="secondary" disabled={busy} onClick={() => setConnecting(true)}>{status.connected ? 'Renew sign-in' : 'Connect E.ON'}</button>}
       {status?.connected && !status.codePending && !connecting && <>
         <button className="secondary" disabled={busy} onClick={() => void action('eon/sync')}>Refresh readings</button>
