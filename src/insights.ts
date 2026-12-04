@@ -21,3 +21,14 @@ export function buildingPair(rows: Reading[], metric: Reading['metric'], period:
     }
   }
 }
+
+export function waterIntervals(rows: import('./model.ts').ManualWaterReading[], metric: 'hotWater' | 'coldWater') {
+  const valid = rows.filter(row => row[metric] !== null).sort((a,b) => b.recordedAt-a.recordedAt || b.id-a.id);
+  return valid.slice(1).map((before,index) => {
+    const last = valid[index];
+    const volume = last[metric]! - before[metric]!;
+    if (volume >= 0 && last.recordedAt > before.recordedAt) {
+      return {volume,start:before.recordedAt,end:last.recordedAt};
+    }
+  });
+}

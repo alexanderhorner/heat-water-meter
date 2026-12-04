@@ -5,7 +5,7 @@ An installable, single-owner dashboard for BRUNATA-METRONA Köln’s BRUdirekt p
 - Checks BRUdirekt every six hours while the owner is signed out. On failure it backs off, records the issue, and pauses for owner review when BRUNATA rejects sign-in or requests a security challenge.
 - Captures the monthly values, projections, weather-adjusted heating figures, and building benchmarks the account makes available. Compressed source charts retain revisions and portal detail. The dashboard and export retain the source units. BRUNATA publishes monthly and some accounts provide hot-water energy in kWh only.
 - Generates weekly recaps and monthly reports in Europe/Berlin. A monthly report waits for the provider to publish the preceding month, up to the 21st. Estimates are excluded from usage averages, reports, and anomaly detection. Heating alerts use comparable months from previous years. Water alerts require at least three preceding readings.
-- Uses passkeys with device verification, strict HTTPS session cookies, and private authenticated API responses. Web Push messages contain a generic title and open the private Activity view. On iPhone and iPad, install the app from Safari before enabling push.
+- Uses passkeys with device verification, strict HTTPS session cookies, and private authenticated API responses. Web Push messages contain a generic title and open the private Reports view. On iPhone and iPad, install the app from Safari before enabling push.
 
 ## E.ON electricity
 

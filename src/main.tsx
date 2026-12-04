@@ -1,11 +1,11 @@
-import { UsageBrief } from "./UsageBrief";
+import { Power, UsageBrief } from "./UsageBrief";
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import type { FormEvent } from 'react';
 import type { Dashboard, EonStatus, Reading } from './model.ts';
-import { buildingPair, offsetMonth } from './insights.ts';
+import { buildingPair, offsetMonth, waterIntervals } from './insights.ts';
 import './styles.css';
 
 const amount = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
@@ -16,8 +16,21 @@ const fmtMonth = (period: string) => monthLabel.format(new Date(`${period}-01T00
 const when = (time: number | null) => time ? stamp.format(time) : '—';
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
 const seriesIdentity = (row: Reading) => `${row.scope}/${row.series.replace(/:estimate$/, '')}/${row.unit}`;
-const viewNames = { overview: 'Overview', activity: 'Activity', settings: 'Settings' } as const;
+const viewNames = { overview: 'Overview', trends: 'Trends', meters: 'Meters', activity: 'Reports', settings: 'Settings' } as const;
 type View = keyof typeof viewNames;
+
+const legacyRoutes: Record<string, string> = {
+  'history-title': 'trends', 'detail-title': 'trends/monthly',
+  'manual-water-title': 'meters', 'electricity-title': 'meters/electricity',
+};
+function currentRoute() {
+  const hash = location.hash.slice(1);
+  return Object.hasOwn(legacyRoutes, hash) ? legacyRoutes[hash] : hash;
+}
+function Sections({items, active}: {items: [string,string][]; active:string}) {
+  return <nav className="sections" aria-label="Page sections">{items.map(([path,label]) =>
+    <a key={path} href={'#'+path} aria-current={active === path ? 'page' : undefined}>{label}</a>)}</nav>;
+}
 
 class HttpError extends Error {
   readonly status: number;
@@ -38,6 +51,8 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
     heat: 'M12 22c4.4 0 7-2.9 7-6.3 0-3.9-3.1-6.1-3.7-9.4-1.2 1.4-1.7 2.6-1.7 3.7-1.1-2.3-1.7-4.8-1.6-7-3.7 3.3-7 7.9-7 12.7C5 19.1 7.6 22 12 22zm0 0c-1.7 0-3-1.2-3-2.8 0-1.3.7-2.5 3-4.7 2.3 2.2 3 3.4 3 4.7 0 1.6-1.3 2.8-3 2.8z',
     water: 'M12 2.5C9.8 5.8 5 10.8 5 15a7 7 0 0 0 14 0c0-4.2-4.8-9.2-7-12.5zM8.5 15.5a3.5 3.5 0 0 0 2 2.6',
     overview: 'M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z',
+    trends: 'M3 3v18h18M6 15l5-6 4 3 6-7',
+    meters: 'M4 13a8 8 0 1 1 16 0v5H4zm8 0 4-5',
     activity: 'M2 12h5l3-8 4 16 3-8h5',
     settings: 'M4 7h16M4 17h16M9 4v6m6 4v6',
     key: 'M11 9a5 5 0 1 1-1.6-3.6A5 5 0 0 1 11 9zm-.9 3.1L21 23m-5-5 3-3m-1 5 3-3',
@@ -49,7 +64,7 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
 }
 
 function Brand() {
-  return <div className="brand"><img alt="" src="/icon.svg" /><div>Heat &amp; Water<small>BRUNATA monitor</small></div></div>;
+  return <div className="brand"><img alt="" src="/icon.svg" /><div>Heat &amp; Water</div></div>;
 }
 
 async function addPasskey(code?: string) {
@@ -218,6 +233,10 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
       <button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save readings'}</button>
     </form>
     {feedback && <p className={feedback.error ? 'error' : undefined} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+    {readings.length>0 && <dl className="range-stats">{(['hotWater','coldWater'] as const).map(metric=>{
+      const interval = waterIntervals(readings,metric)[0];
+      return <div key={metric}><dt>{metric==='hotWater'?'Hot':'Cold'} water consumed</dt><dd>{interval ? meterAmount.format(interval.volume)+' m³':'—'}</dd><small>{interval ? when(interval.start)+' – '+when(interval.end) : 'Needs two comparable readings'}</small></div>;
+    })}</dl>}
     {readings.length > 0 && <div className="table-scroll"><table aria-label="Recent manual water readings">
       <thead><tr><th scope="col">Recorded</th><th scope="col">Hot (m³)</th><th scope="col">Cold (m³)</th></tr></thead>
       <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td><td>{display(row.hotWater)}</td><td>{display(row.coldWater)}</td></tr>)}</tbody>
@@ -326,14 +345,10 @@ function ElectricityReadings({ readings, imported }: { readings: Dashboard['elec
   </section>;
 }
 
-function Overview({ dashboard, go, onManualSave }: { dashboard: Dashboard; go: (view: View) => void; onManualSave: () => void }) {
-  const [selectedScope, setScope] = useState('');
-  const scope = dashboard.scopes.find((item) => item.id === selectedScope) ?? dashboard.scopes[0];
-  const readings = dashboard.readings.filter((row) => !scope || row.scope === scope.id);
-  const usage = readings.filter((r) => r.role === 'usage');
-  const latest = usage[0]?.period;
+function Benchmarks({readings}: {readings:Reading[]}) {
+  const usage = readings.filter(r => r.role === 'usage');
   const cards = [{ metric: 'heat', label: 'Heating', icon: 'heat' }, { metric: 'hotWater', label: 'Hot water', icon: 'water' }, { metric: 'coldWater', label: 'Cold water', icon: 'water' }] as const;
-  return <><header className="page-heading"><div>{dashboard.scopes.length > 1 ? <select aria-label="Home" value={scope?.id} onChange={(event) => setScope(event.target.value)}>{dashboard.scopes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select> : <p className="section-label">{scope?.label ?? 'Your home'}</p>}<h1>Usage overview</h1><p>{latest ? `Latest published month · ${fmtMonth(latest)}` : 'Heat and water from your BRUNATA account'}</p></div><SyncBadge sync={dashboard.sync} /></header><UsageBrief dashboard={dashboard} readings={readings} period={latest} /><nav className="jump-links" aria-label="Dashboard sections"><a href="#history-title">Usage history ↓</a><a href="#detail-title">Monthly detail ↓</a><a href="#manual-water-title">Enter water readings ↓</a><a href="#electricity-title">Electricity ↓</a></nav><div className="metrics">{cards.map(({ metric, label, icon }) => {
+  return <div className="metrics">{cards.map(({ metric, label, icon }) => {
     const values = usage.filter((r) => r.metric === metric);
     const row = values[0];
     const previous = row && values.find((r) => r.period === offsetMonth(row.period, -12) && seriesIdentity(r) === seriesIdentity(row));
@@ -354,11 +369,40 @@ function Overview({ dashboard, go, onManualSave }: { dashboard: Dashboard; go: (
         })}
       </div> : <p className="benchmark metric-note">Building comparison unavailable for this month</p>}
     </section>;
-  })}</div><Chart key={scope?.id} data={readings} /><ReadingExplorer data={readings} /><ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onManualSave} /><ElectricityReadings readings={dashboard.electricityReadings} imported={dashboard.eonReadings} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
+  })}</div>;
 }
 
-function Activity({ dashboard }: { dashboard: Dashboard }) {
-  return <><header className="page-heading"><div><h1>Activity</h1><p>Usage reports, unusual readings, and connection updates.</p></div></header><section className="panel activity" aria-label="Reports and alerts">{dashboard.notices.length ? dashboard.notices.map((notice) => <article key={notice.id}><span className="icon-tile aqua"><Icon name={notice.kind === 'anomaly' ? 'activity' : notice.kind === 'sync' ? 'clock' : 'bell'} /></span><div><h2>{notice.title}</h2><p>{notice.body}</p><time dateTime={new Date(notice.createdAt).toISOString()}>{when(notice.createdAt)}</time></div></article>) : <p className="empty">Reports and alerts will appear here as they are generated.</p>}</section></>;
+function Consumption({dashboard, route}: {dashboard:Dashboard;route:string}) {
+  const [selected, setSelected] = useState('');
+  const scope = dashboard.scopes.find(item => item.id === selected) ?? dashboard.scopes[0];
+  const readings = dashboard.readings.filter(row => !scope || row.scope === scope.id);
+  const latest = readings.find(row => row.role === 'usage')?.period;
+  const trends = route.split('/')[0] === 'trends';
+  const sections: [string,string][] = [['trends','Heat & water'],['trends/electricity','Electricity'],['trends/compare','Building comparison'],['trends/monthly','Monthly detail']];
+  const section = sections.find(([path])=>path===route)?.[0] ?? 'trends';
+  return <><header className="page-heading"><div>{dashboard.scopes.length>1 ?
+    <select aria-label="Home" value={scope?.id} onChange={event=>setSelected(event.target.value)}>{dashboard.scopes.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select>
+    : <p className="section-label">{scope?.label ?? 'Your home'}</p>}
+    <h1>{trends?'Consumption trends':'Usage overview'}</h1>
+    <p>{trends?'Explore the published readings and estimates behind your overview.':latest?'Latest published month · '+fmtMonth(latest):'Waiting for published monthly usage.'}</p></div>
+    <a href="#settings" className="sync-link" aria-label="View connection status"><SyncBadge sync={dashboard.sync}/></a></header>
+    {trends ? <><Sections items={sections} active={section}/>{section==='trends' ? <Chart key={scope?.id} data={readings}/> :
+    section==='trends/electricity'? <Power dashboard={dashboard} detail/> : section==='trends/compare'? <Benchmarks readings={readings}/> : readings.length ? <ReadingExplorer data={readings}/> : <p className="empty">Monthly detail will appear after the first readings arrive.</p>}</> :
+    <><UsageBrief dashboard={dashboard} readings={readings} period={latest}/>
+    <div className="quick-actions"><a className="primary button" href="#trends">Explore usage history →</a><a className="secondary button" href="#meters">Record water meters</a></div></>}</>;
+}
+
+function Meters({dashboard,route,onSave}: {dashboard:Dashboard;route:string;onSave:()=>void}) {
+  const electricity = route === 'meters/electricity';
+  return <><header className="page-heading"><div><h1>Meter log</h1><p>Record a meter total or look up a previous reading.</p></div></header>
+    <Sections active={electricity?'meters/electricity':'meters'} items={ [['meters','Water'],['meters/electricity','Electricity']] }/>
+    {electricity ? <ElectricityReadings readings={dashboard.electricityReadings} imported={dashboard.eonReadings}/> : <ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onSave}/>}</>;
+}
+
+function Activity({ dashboard,route }: { dashboard: Dashboard;route:string }) {
+  const section = ['activity/recaps','activity/alerts'].includes(route)?route:'activity';
+  const notices = dashboard.notices.filter(row => section==='activity' || (section==='activity/recaps') === (row.kind==='weekly' || row.kind==='monthly'));
+  return <><header className="page-heading"><div><h1>Reports &amp; alerts</h1><p>Usage reports, unusual readings, and connection updates.</p></div></header><Sections active={section} items={ [['activity','All updates'],['activity/recaps','Recaps'],['activity/alerts','Alerts']] }/><section className="panel activity" aria-label="Reports and alerts">{notices.length ? notices.map((notice) => <article key={notice.id}><span className="icon-tile aqua"><Icon name={notice.kind === 'anomaly' ? 'activity' : notice.kind === 'sync' ? 'clock' : 'bell'} /></span><div><h2>{notice.title}</h2><p>{notice.body}</p><time dateTime={new Date(notice.createdAt).toISOString()}>{when(notice.createdAt)}</time></div></article>) : <p className="empty">No updates in this view yet.</p>}</section></>;
 }
 
 function Settings({ dashboard, onSignOut, refresh }: { dashboard: Dashboard; onSignOut: () => void; refresh: () => void }) {
@@ -399,8 +443,13 @@ function App() {
   const [dashboard, setDashboard] = useState<Dashboard>();
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
-  const [view, setView] = useState<View>(location.hash === '#activity' ? 'activity' : location.hash === '#settings' ? 'settings' : 'overview');
-  const go = (next: View) => { setView(next); location.hash = next === 'overview' ? '' : next; };
+  const [route, setRoute] = useState(currentRoute);
+  const page = route.split('/')[0];
+  const view: View = Object.hasOwn(viewNames, page) ? page as View : 'overview';
+  useEffect(() => {
+    document.title = viewNames[view] + ' · Heat & Water';
+    window.scrollTo(0,0);
+  }, [route, view]);
   const locked = () => { setDashboard(undefined); setSession({ signedIn: false, needsSetup: false }); };
   useEffect(() => { let active = true; api<{ signedIn: boolean; needsSetup: boolean }>('session').then((result) => { if (active) setSession(result); }).catch((e) => { if (active) setError(message(e)); }); return () => { active = false; }; }, [reload]);
   useEffect(() => {
@@ -414,8 +463,8 @@ function App() {
     return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', focus); };
   }, [session?.signedIn, reload]);
   useEffect(() => {
-    const navigate = () => setView(location.hash === '#activity' ? 'activity' : location.hash === '#settings' ? 'settings' : 'overview');
-    const notification = (event: MessageEvent) => { if (event.data === 'activity') go('activity'); };
+    const navigate = () => setRoute(currentRoute());
+    const notification = (event: MessageEvent) => { if (event.data === 'activity') location.hash = 'activity'; };
     window.addEventListener('hashchange', navigate);
     if (import.meta.env.PROD) void navigator.serviceWorker?.register('/sw.js').catch(() => {});
     navigator.serviceWorker?.addEventListener('message', notification);
@@ -424,7 +473,10 @@ function App() {
   if (session && !session.signedIn) return <Login needsSetup={session.needsSetup} onSignIn={() => setSession({ signedIn: true, needsSetup: false })} />;
   const retry = () => { setError(''); setReload((value) => value + 1); };
   if (!dashboard) return <main className="entry"><Brand /><section className="panel entry-card"><p role="status">{error || 'Loading your dashboard…'}</p>{error && <button className="secondary" onClick={retry}>Try again</button>}</section></main>;
-  return <div className="shell"><aside><Brand /><nav aria-label="Main navigation">{Object.entries(viewNames).map(([id, label]) => <button key={id} className={id === view ? 'selected' : ''} aria-current={id === view ? 'page' : undefined} onClick={() => go(id as View)}><Icon name={id} />{label}</button>)}</nav><p className="private"><Icon name="lock" size={15} /> Private dashboard</p></aside><main className="workspace">{error && <p className="error" role="alert">{error} <button className="secondary" onClick={retry}>Try again</button></p>}{view === 'overview' ? <Overview dashboard={dashboard} go={go} onManualSave={retry} /> : view === 'activity' ? <Activity dashboard={dashboard} /> : <Settings dashboard={dashboard} onSignOut={locked} refresh={retry} />}</main></div>;
+  return <div className="shell"><a className="skip" href="#main-content" onClick={event=>{event.preventDefault();document.getElementById('main-content')?.focus();}}>Skip to content</a>
+    <header className="mast"><div className="mast-inner"><a className="home-link" href="#overview" aria-label="Heat and Water home"><Brand/></a>
+    <nav className="main-nav" aria-label="Main navigation">{Object.entries(viewNames).map(([id,label])=><a href={'#'+id} key={id} aria-current={view===id?'page':undefined}><Icon name={id}/>{label}</a>)}</nav></div></header>
+    <main className="workspace" id="main-content" tabIndex={-1}>{error && <p className="error" role="alert">{error} <button className="secondary" onClick={retry}>Try again</button></p>}{(view === 'overview' || view === 'trends') ? <Consumption dashboard={dashboard} route={route} /> : view === 'meters' ? <Meters dashboard={dashboard} route={route} onSave={retry}/> : view === 'activity' ? <Activity dashboard={dashboard} route={route} /> : <Settings dashboard={dashboard} onSignOut={locked} refresh={retry} />}</main></div>;
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

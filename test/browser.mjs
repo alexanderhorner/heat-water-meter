@@ -37,10 +37,12 @@ try {
  await page.getByRole('heading',{name:'Usage overview'}).waitFor({timeout:15000});
  await page.getByRole('heading',{name:'Heating is 25% below average'}).waitFor();
  assert.equal(await page.locator('.heat-month').count(),6);
+ await page.getByRole('link',{name:'See building comparison'}).click();
  await page.getByText('25% lower vs building').waitFor();
  assert.match(await page.locator('.benchmark').first().innerText(), /October 2026 · weather-adjusted/);
  assert.match(await page.locator('.glance').first().innerText(), /October 2026/);
  await page.getByText('Building avg. (estimate)').waitFor();
+ await page.getByRole('link',{name:'Heat & water',exact:true}).click();
  await page.getByRole('checkbox',{name:'Compare prior year'}).check();
  assert.equal(await page.locator('.prior-point').count(),1);
  await page.getByLabel('Time range').selectOption('all');
@@ -48,11 +50,13 @@ try {
  await page.getByText('View values').click();
  await page.locator('.chart').getByRole('cell',{name:'85 kWh'}).waitFor();
  assert.match(await page.locator('.range-stats').innerText(), /72.33 kWh/);
+ await page.getByRole('link',{name:'Monthly detail',exact:true}).click();
  assert.equal(await page.getByLabel('Reading month').inputValue(), '2026-10');
  await page.getByLabel('Reading month').selectOption('2026-11');
  assert.deepEqual(await page.locator('[aria-label="Monthly readings"] tbody td').allTextContents(), ['—', '96 kWh', '—']);
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
  await page.setViewportSize({width:390,height:844});
+ await page.getByRole('link',{name:'Meters',exact:true}).click();
  const manual = page.getByRole('table',{name:'Recent manual water readings'});
  const saveReadings = page.getByRole('button',{name:'Save readings'});
  await saveReadings.click();
@@ -69,6 +73,7 @@ try {
  await manual.getByRole('cell',{name:'0',exact:true}).waitFor();
  assert.equal((await page.request.post(base+'/api/manual-water-readings',{headers:{origin:base},data:{hotWater:-1}})).status(),400);
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+ await page.getByRole('link',{name:'Electricity',exact:true}).click();
  const eonMeterUrl = 'https://www.eon.de/de/meineonda/mein-zaehlerstand.html';
  const eonMeterLink = page.getByRole('link',{name:'Enter Zählerstand on E.ON'});
  assert.equal(await eonMeterLink.getAttribute('href'),eonMeterUrl);
@@ -80,7 +85,7 @@ try {
  const electricity = page.getByRole('table',{name:'Recent electricity meter readings'});
  await electricity.getByRole('cell',{name:'1,234.567',exact:true}).waitFor();
  assert.equal((await page.request.post(base+'/api/electricity-readings',{headers:{origin:base},data:{kwh:-1}})).status(),400);
- await page.getByRole('button',{name:'Settings'}).click();
+ await page.getByRole('link',{name:'Settings',exact:true}).click();
  await page.getByRole('heading',{name:'Source connection'}).waitFor();
  assert.equal(await page.getByRole('link',{name:'Enter Zählerstand on E.ON'}).getAttribute('href'),eonMeterUrl);
  assert.equal(await page.getByRole('link',{name:'Open Mein E.ON'}).getAttribute('href'),'https://www.eon.de/de/mein-eon.html');
@@ -101,6 +106,31 @@ try {
  assert.equal(await eonMeterLink.getAttribute('href'),`x-safari-${eonMeterUrl}`);
  assert.equal(await eonMeterLink.getAttribute('target'),null);
  assert.equal(await page.getByRole('link',{name:'Open Mein E.ON'}).getAttribute('href'),'x-safari-https://www.eon.de/de/mein-eon.html');
+ await page.route('**/api/dashboard',async route=>{
+   const response = await route.fetch();
+   const data = await response.json();
+   data.manualWaterReadings = [
+     {id:2,recordedAt:Date.UTC(2026,11,8),hotWater:14.25,coldWater:36},
+     {id:1,recordedAt:Date.UTC(2026,11,1),hotWater:12,coldWater:30},
+   ];
+   data.eonReadings = ['2026-10-01','2026-10-11','2026-10-21'].map((date,i)=>({meter:'Test',date,kwh:[100,130,180][i],reason:'Test'}));
+   await route.fulfill({response,json:data});
+ });
+ await page.goto(base+'/#overview');
+ await page.reload();
+ await page.locator('.hotWater .brief-number').getByText('2.25', {exact:false}).waitFor();
+ assert.match(await page.locator('.coldWater .brief-number').innerText(),/6 m³/);
+ assert.match(await page.locator('.brief-panel').filter({has:page.getByRole('heading',{name:'Electricity',exact:true})}).innerText(),/50 kWh[\s\S]*5 kWh\/day/);
+ await page.getByRole('link',{name:'Electricity history'}).click();
+ await page.getByRole('table',{name:'Consumption between meter readings'}).getByRole('cell',{name:'50',exact:true}).waitFor();
+ await page.getByRole('link',{name:'Reports',exact:true}).click();
+ await page.getByRole('link',{name:'Alerts',exact:true}).click();
+ await page.getByText('No updates in this view yet.').waitFor();
+ await page.goBack();
+ assert.equal(new URL(page.url()).hash,'#activity');
+ await page.goto(base+'/#manual-water-title');
+ await page.getByRole('heading',{name:'Manual water readings'}).waitFor();
+ assert.match(await page.locator('.manual-water .range-stats').innerText(),/2.25 m³/);
  assert.deepEqual(errors,[]);
  console.log('Verified passkeys, data protection, chart filters, manual water entry and persistence, archive download and service worker.');
 } finally {
