@@ -135,3 +135,31 @@ th, td { padding: 8px; font-size: .9rem; }
 .manual-water form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 14px 0; }
 .manual-water label { display: grid; flex: 1 1 170px; gap: 6px; min-width: 0; }
 .manual-water td { overflow-wrap: anywhere; }
+
+.workspace { background: radial-gradient(ellipse at 86% 0%, #16313a66, transparent 540px); }
+.glance { --accent: var(--aqua); border-top: 3px solid var(--accent); background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 8%, var(--panel)), var(--panel) 65%); }
+.glance.heat { --accent: var(--amber); }
+.glance.hotWater { --accent: #e4abbb; }
+.glance.coldWater { --accent: #88cced; }
+.glance .icon-tile { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, var(--panel)); }
+.glance .bar-line:first-of-type i { background: var(--accent); }
+.glance .metric-value { font-variant-numeric: tabular-nums; font-size: clamp(2rem,4vw,3rem); }
+.range-stats { background: #0c202a; padding: 14px 18px; border: 0; border-radius: 10px; }
+.range-stats dd { font-size: 1.14rem; }
+.plot-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
+.plot-footer label { display:flex; gap:6px; align-items:center; font-size:.86rem; cursor:pointer; }
+.plot-footer input { accent-color:var(--aqua); }
+.prior-point { fill:#edf5fa; stroke:#223947; stroke-width:1.5px; }
+.legend .prior-swatch { background:#edf5fa; border-radius:50%; }
+.manual-water { margin-bottom:17px; }
+@media (max-width:680px) {
+  .glance { display:grid; grid-template-columns:1fr auto; align-items:center; gap:4px 8px; }
+  .glance .metric-value { margin:0; }
+  .glance > .metric-note, .glance .annual-change, .glance .benchmark { grid-column:1 / -1; }
+  .glance .benchmark { margin-top:6px; }
+}
+.jump-links { display:flex; flex-wrap:wrap; gap:8px 18px; margin:-8px 0 22px; }
+.jump-links a { font-size:.86rem; text-decoration:none; padding-block:4px; }
+.jump-links a:hover { text-decoration:underline; }
+.workspace h2[id] { scroll-margin-top:24px; }
+@media (max-width:680px) { .workspace h2[id] { scroll-margin-top:122px; } }

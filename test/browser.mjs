@@ -38,7 +38,8 @@ try {
  assert.match(await page.locator('.benchmark').first().innerText(), /October 2026 · weather-adjusted/);
  assert.match(await page.locator('.glance').first().innerText(), /October 2026/);
  await page.getByText('Building avg. (estimate)').waitFor();
- await page.getByText('Usage history and monthly detail').click();
+ await page.getByRole('checkbox',{name:'Compare prior year'}).check();
+ assert.equal(await page.locator('.prior-point').count(),1);
  await page.getByLabel('Time range').selectOption('all');
  assert.match(await page.locator('.legend').innerText(), /BRUNATA estimates/);
  await page.getByText('View values').click();

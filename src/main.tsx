@@ -95,7 +95,7 @@ function ReadingExplorer({ data }: { data: Reading[] }) {
   }
   const value = (row?: Reading) => row ? `${amount.format(row.value)} ${row.unit}` : '—';
   return <section className="panel explorer">
-    <header className="section-header"><div><h2>Monthly detail</h2><p>Usage and comparison readings for one month.</p></div>
+    <header className="section-header"><div><h2 id="detail-title">Monthly detail</h2><p>Usage and comparison readings for one month.</p></div>
       <label>Reading month <select value={period} onChange={(event) => select(event.target.value)}>{periods.map((id) => <option key={id} value={id}>{fmtMonth(id)}</option>)}</select></label>
     </header>
     <div className="table-scroll" tabIndex={0} aria-label="Monthly readings"><table><thead><tr><th>Series</th><th>Published</th><th>BRUNATA estimate</th><th>{fmtMonth(priorPeriod)} published</th></tr></thead>
@@ -107,6 +107,7 @@ function ReadingExplorer({ data }: { data: Reading[] }) {
 function Chart({ data }: { data: Reading[] }) {
   const [selection, setSelection] = useState('');
   const [range, setRange] = useState('12');
+  const [compare, setCompare] = useState(false);
   const groups = new Map<string, Reading[]>();
   for (const row of data) {
     const key = seriesIdentity(row);
@@ -123,22 +124,42 @@ function Chart({ data }: { data: Reading[] }) {
   const published = visible.filter((r) => r.role !== 'estimate');
   const total = published.reduce((sum, row) => sum + row.value, 0);
   const peak = published.reduce<Reading | undefined>((best, row) => !best || row.value > best.value ? row : best, undefined);
-  const ceiling = Math.max(1, ...visible.map((r) => r.value)) * 1.15;
-  const floor = Math.min(0, ...visible.map((r) => r.value));
+  const publishedByMonth = new Map(ordered.filter(r => r.role !== 'estimate').map(r => [r.period, r]));
+  const months: string[] = [];
+  if (last) {
+    for (let month = cutoff || ordered[0].period; month <= last.period; month = offsetMonth(month, 1)) months.push(month);
+  }
+  const slots = months.map(period => ({
+    period,
+    readings: visible.filter(row => row.period === period),
+    prior: compare ? publishedByMonth.get(offsetMonth(period, -12)) : undefined,
+  }));
+  const values = [...visible.map(row => row.value), ...slots.map(slot => slot.prior?.value ?? 0)];
+  const ceiling = Math.max(1, ...values) * 1.1;
+  const floor = Math.min(0, ...values);
   const ticks = Array.from({ length: 5 }, (_, i) => ceiling - (ceiling - floor) * (i / 4));
-  const chartHeight = 200;
-  const gap = 596 / Math.max(visible.length, 1);
-  const bar = Math.min(48, gap * .68);
-  const y = (n: number) => 16 + (ceiling - n) / (ceiling - floor) * chartHeight;
-  return <section className="panel chart" aria-labelledby="history-title"><header className="section-header"><div><h2 id="history-title">Usage history</h2><p>{visible.length ? `${fmtMonth(visible[0].period)} – ${fmtMonth(visible[visible.length - 1].period)}` : 'Monthly readings from BRUNATA'}</p></div><div className="chart-controls"><select aria-label="Usage series" value={key} onChange={(e) => setSelection(e.target.value)} disabled={!options.length}>{options.length ? options.map(([id, rows]) => <option key={id} value={id}>{rows.find((r) => r.role !== 'estimate')?.label ?? rows[0].label.replace(' · BRUNATA estimate', '')} ({rows[0].unit})</option>) : <option value="">No readings</option>}</select><select aria-label="Time range" value={range} onChange={(e) => setRange(e.target.value)}><option value="6">6 months</option><option value="12">12 months</option><option value="all">All time</option></select></div></header>
+  const gap = 596 / Math.max(months.length, 1);
+  const y = (n: number) => 16 + (ceiling - n) / (ceiling - floor) * 200;
+  return <section className="panel chart" aria-labelledby="history-title"><header className="section-header"><div><h2 id="history-title">Usage history</h2><p>{visible.length ? `${fmtMonth(months[0])} – ${fmtMonth(visible[visible.length - 1].period)}` : 'Monthly readings from BRUNATA'}</p></div><div className="chart-controls"><select aria-label="Usage series" value={key} onChange={(e) => setSelection(e.target.value)} disabled={!options.length}>{options.length ? options.map(([id, rows]) => <option key={id} value={id}>{rows.find((r) => r.role !== 'estimate')?.label ?? rows[0].label.replace(' · BRUNATA estimate', '')} ({rows[0].unit})</option>) : <option value="">No readings</option>}</select><select aria-label="Time range" value={range} onChange={(e) => setRange(e.target.value)}><option value="6">6 months</option><option value="12">12 months</option><option value="all">All time</option></select></div></header>
   {last && visible.length ? <><dl className="range-stats">
     <div><dt>Published months</dt><dd>{published.length}</dd></div>
     <div><dt>Monthly average</dt><dd>{published.length ? `${amount.format(total / published.length)} ${last.unit}` : '—'}</dd></div>
     <div><dt>Highest published</dt><dd>{peak ? `${amount.format(peak.value)} ${peak.unit}` : '—'} {peak && <small>{fmtMonth(peak.period)}</small>}</dd></div>
   </dl><div className="plot"><svg viewBox="0 0 680 250" role="img" aria-label={`${last.label} monthly usage chart`}>
     {ticks.map((n, i) => <g key={i}><line x1="61" x2="668" y1={y(n)} y2={y(n)} className="grid-line" /><text x="52" y={y(n) + 4} textAnchor="end">{amount.format(n)}</text></g>)}
-    {visible.map((r, i) => { const x = 66 + i * gap + gap / 2; const monthly = shortMonth.format(new Date(`${r.period}-01T00:00:00Z`)); return <g key={r.period + r.role}><rect className={r.role === 'estimate' ? 'estimate-bar' : r.metric === 'heat' ? 'heat-bar' : 'water-bar'} x={x - bar / 2} y={Math.min(y(0), y(r.value))} width={bar} height={Math.max(2, Math.abs(y(0) - y(r.value)))} rx="4"><title>{fmtMonth(r.period)} · {amount.format(r.value)} {r.unit}{r.role === 'estimate' ? ' · estimate' : ''}</title></rect>{(i % Math.max(1, Math.ceil(visible.length / 12)) === 0) && <text x={x} y="238" textAnchor="middle">{monthly}</text>}</g>; })}
-  </svg></div><p className="legend"><span aria-hidden="true" /> Published values {visible.some((r) => r.role === 'estimate') && <><span className="estimate-swatch" aria-hidden="true" /> BRUNATA estimates</>}</p><details><summary>View values</summary><div className="table-scroll"><table><thead><tr><th>Period</th><th>Value</th><th>Source</th></tr></thead><tbody>{[...visible].reverse().map((r) => <tr key={r.period + r.role}><td>{fmtMonth(r.period)}</td><td>{amount.format(r.value)} {r.unit}</td><td>{r.role === 'estimate' ? 'BRUNATA estimate' : 'Published'}</td></tr>)}</tbody></table></div></details></> : <p className="empty">The first successful BRUNATA sync will populate this chart.</p>}</section>;
+    {slots.map(({ period, readings, prior }, i) => {
+      const x = 66 + (i + .5) * gap;
+      const width = Math.min(40, gap * .72) / Math.max(1, readings.length);
+      const date = new Date(period + '-01T00:00:00Z');
+      return <g key={period}>
+        {readings.map((row, j) => <rect key={row.role} className={row.role === 'estimate' ? 'estimate-bar' : row.metric === 'heat' ? 'heat-bar' : 'water-bar'}
+          x={x + (j - readings.length / 2) * width} y={Math.min(y(0), y(row.value))} width={width} height={Math.max(2, Math.abs(y(0) - y(row.value)))} rx="3">
+          <title>{fmtMonth(period)} · {amount.format(row.value)} {row.unit} · {row.role === 'estimate' ? 'Estimate' : 'Published'}</title></rect>)}
+        {prior && <circle cx={x} cy={y(prior.value)} r="4" className="prior-point"><title>{fmtMonth(prior.period)} · {amount.format(prior.value)} {prior.unit}</title></circle>}
+        {i % Math.max(1, Math.ceil(slots.length / 8)) === 0 && <text x={x} y="238" textAnchor="middle">{shortMonth.format(date)} ’{period.slice(2,4)}</text>}
+      </g>;
+    })}
+  </svg></div><div className="plot-footer"><p className="legend"><span style={{background: last.metric === 'heat' ? 'var(--amber)' : 'var(--aqua)'}} aria-hidden="true" /> Published values {visible.some((r) => r.role === 'estimate') && <><span className="estimate-swatch" aria-hidden="true" /> BRUNATA estimates</>}{compare && <><span className="prior-swatch" />Prior year</>}</p><label><input type="checkbox" checked={compare} onChange={event => setCompare(event.target.checked)} /> Compare prior year</label></div><details><summary>View values</summary><div className="table-scroll"><table><thead><tr><th>Period</th><th>Value</th><th>Source</th>{compare && <th>Prior year published</th>}</tr></thead><tbody>{[...visible].reverse().map((r) => <tr key={r.period + r.role}><td>{fmtMonth(r.period)}</td><td>{amount.format(r.value)} {r.unit}</td><td>{r.role === 'estimate' ? 'BRUNATA estimate' : 'Published'}</td>{compare && <td>{publishedByMonth.has(offsetMonth(r.period, -12)) ? amount.format(publishedByMonth.get(offsetMonth(r.period, -12))!.value) + ' ' + r.unit : '—'}</td>}</tr>)}</tbody></table></div></details></> : <p className="empty">The first successful BRUNATA sync will populate this chart.</p>}</section>;
 }
 
 function SyncBadge({ sync }: { sync: Dashboard['sync'] }) {
@@ -210,12 +231,12 @@ function Overview({ dashboard, go, onManualSave }: { dashboard: Dashboard; go: (
   const usage = readings.filter((r) => r.role === 'usage');
   const latest = usage[0]?.period;
   const cards = [{ metric: 'heat', label: 'Heating', icon: 'heat' }, { metric: 'hotWater', label: 'Hot water', icon: 'water' }, { metric: 'coldWater', label: 'Cold water', icon: 'water' }] as const;
-  return <><header className="page-heading"><div>{dashboard.scopes.length > 1 ? <select aria-label="Home" value={scope?.id} onChange={(event) => setScope(event.target.value)}>{dashboard.scopes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select> : <p className="section-label">{scope?.label ?? 'Your home'}</p>}<h1>Usage overview</h1><p>{latest ? `Latest published month · ${fmtMonth(latest)}` : 'Heat and water from your BRUNATA account'}</p></div><SyncBadge sync={dashboard.sync} /></header><div className="metrics">{cards.map(({ metric, label, icon }) => {
+  return <><header className="page-heading"><div>{dashboard.scopes.length > 1 ? <select aria-label="Home" value={scope?.id} onChange={(event) => setScope(event.target.value)}>{dashboard.scopes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select> : <p className="section-label">{scope?.label ?? 'Your home'}</p>}<h1>Usage overview</h1><p>{latest ? `Latest published month · ${fmtMonth(latest)}` : 'Heat and water from your BRUNATA account'}</p></div><SyncBadge sync={dashboard.sync} /></header><nav className="jump-links" aria-label="Dashboard sections"><a href="#history-title">Usage history ↓</a><a href="#detail-title">Monthly detail ↓</a><a href="#manual-water-title">Enter meter readings ↓</a></nav><div className="metrics">{cards.map(({ metric, label, icon }) => {
     const values = usage.filter((r) => r.metric === metric);
     const row = values[0];
     const previous = row && values.find((r) => r.period === offsetMonth(row.period, -12) && seriesIdentity(r) === seriesIdentity(row));
     const pair = buildingPair(readings, metric, row?.period);
-    return <section className="panel glance" key={metric}>
+    return <section className={`panel glance ${metric}`} key={metric}>
       <header><span className={`icon-tile ${metric === 'heat' ? 'amber' : 'aqua'}`}><Icon name={icon} /></span><h2>{label}</h2></header>
       <p className="metric-value">{row ? amount.format(row.value) : '—'} {row && <small>{row.unit}</small>}</p>
       <p className="metric-note">{row ? fmtMonth(row.period) : 'Awaiting published usage'}</p>
@@ -231,7 +252,7 @@ function Overview({ dashboard, go, onManualSave }: { dashboard: Dashboard; go: (
         })}
       </div> : <p className="benchmark metric-note">Building comparison unavailable for this month</p>}
     </section>;
-  })}</div><ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onManualSave} /><details className="history-fold"><summary>Usage history and monthly detail</summary><Chart data={readings} /><ReadingExplorer data={readings} /></details><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
+  })}</div><Chart key={scope?.id} data={readings} /><ReadingExplorer data={readings} /><ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onManualSave} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
 }
 
 function Activity({ dashboard }: { dashboard: Dashboard }) {
