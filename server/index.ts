@@ -91,6 +91,7 @@ app.get('/api/health', async (_request, reply) => {
 });
 const rate = z.number().finite().nonnegative();
 const priceSchema = z.object({
+  electricityBonus: rate.optional(),
   electricity: z.array(z.object({ from: z.iso.date(), until: z.iso.date().optional(), perKwh: rate, annualBase: rate, source:z.string() })).optional(),
   water: z.object({ perM3:rate, source:z.string() }).optional(),
   heat: z.object({ perKwh:rate, source:z.string() }).optional(),
@@ -106,6 +107,7 @@ app.get('/api/dashboard', privateRoute, async (): Promise<Dashboard> => {
   const published = new Set(readings.filter((r) => r.role !== 'estimate').map(key));
   return {
     prices: configuredPrices(),
+    eonPayments: JSON.parse(getSetting(db, 'eon_payments') ?? 'null') ?? undefined,
     readings: readings.filter((r) => r.role !== 'estimate' || !published.has(key(r))),
     electricityReadings: electricityReadings(db, 10),
     eonReadings: eonReadings(db, 40),

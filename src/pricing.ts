@@ -1,6 +1,7 @@
 import type { Reading } from './model.ts';
 
 export interface Prices {
+  electricityBonus?: number;
   electricity?: { from: string; until?: string; perKwh: number; annualBase: number; source: string }[];
   heat?: { perKwh: number; source: string };
   water?: { perM3: number; source: string };

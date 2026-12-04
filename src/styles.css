@@ -96,3 +96,8 @@ table caption {text-align:left;font-weight:650;margin-top:8px}.brief-panel .tabl
 @media(max-width:720px){.brief-hero p:not(.brief-kicker){display:none}.brief-hero .hero-link{margin-top:0}.brief-hero h2{margin-bottom:8px}.brief-hero{padding:18px}}
 .cost {display:block;color:#356454;font-size:.86rem;font-weight:600;line-height:1.55;font-variant-numeric:tabular-nums}
 .price-notes {font-size:.87rem;color:var(--muted);max-width:76ch}.price-notes summary{color:var(--ink);font-weight:650}.price-notes dt{margin-top:12px;font-weight:650;color:var(--ink)}.price-notes p{margin-block:8px}
+.eon-balance { margin-block-end: 1.25rem }
+.eon-balance dl { display:grid;gap:.55rem;margin-block:1rem }
+.eon-balance dl div { display:grid;grid-template-columns:1fr auto;gap:.3rem 1rem }
+.eon-balance progress { grid-column:1/-1;width:100%;accent-color:var(--aqua) }
+.eon-balance p { color:var(--muted);margin-top:.45rem }

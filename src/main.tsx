@@ -1,3 +1,4 @@
+import { EonBalance } from './EonBalance';
 import { Pricing, PriceNotes, useReadingPrice } from './PriceNotes';
 import { electricityCost, money, pricedNotice } from './pricing';
 import { Power, UsageBrief } from "./UsageBrief";
@@ -404,7 +405,7 @@ function Consumption({dashboard, route}: {dashboard:Dashboard;route:string}) {
     <a href="#settings" className="sync-link" aria-label="View connection status"><SyncBadge sync={dashboard.sync}/></a></header>
     {trends ? <><Sections items={sections} active={section}/>{section==='trends' ? <Chart key={scope?.id} data={readings}/> :
     section==='trends/electricity'? <Power dashboard={dashboard} detail/> : section==='trends/compare'? <Benchmarks readings={readings}/> : readings.length ? <ReadingExplorer data={readings}/> : <p className="empty">Monthly detail will appear after the first readings arrive.</p>}</> :
-    <><UsageBrief dashboard={dashboard} readings={readings} period={latest}/>
+    <><EonBalance dashboard={dashboard}/><UsageBrief dashboard={dashboard} readings={readings} period={latest}/>
     <div className="quick-actions"><a className="primary button" href="#trends">Explore usage history →</a><a className="secondary button" href="#meters">Record water meters</a></div></>}</>;
 }
 

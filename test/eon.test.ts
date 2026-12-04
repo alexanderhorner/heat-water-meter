@@ -26,3 +26,11 @@ test('rejects login pages and invalid reading dates', () => {
   assert.throws(() => parseEonReadings('Melden Sie sich bei Mein E.ON an.'));
   assert.throws(() => parseEonReadings('Zählernummer: FAKE\nam 31.02.2026 abgelesen\nZählerstand: 5 kWh\nAblesegrund: Zwischenablesung'));
 });
+
+test('accepts explicit posted payments and ignores scheduled instalments', async () => {
+  const { postedPayments } = await import('../server/eon.ts');
+  assert.deepEqual(postedPayments([
+    ['02.11.2026', 'Zahlungseingang', '71,25 €'],
+    ['02.12.2026', 'Abschlag fällig', '71,25 €'],
+  ]), [{ date: '2026-11-02', cents: 7125 }]);
+});

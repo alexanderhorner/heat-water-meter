@@ -29,6 +29,21 @@ export function parseEonReadings(text: string) {
   return rows;
 }
 
+// Accept only explicit incoming payments from a dated transaction table.
+export function postedPayments(table: string[][]) {
+  const rows = table.flatMap(cells => {
+    if (!cells.some(cell => /^(zahlungseingang|erhaltene zahlung|eingegangene zahlung)$/i.test(cell))) return [];
+    const date = cells.find(cell => /^\d{2}\.\d{2}\.\d{4}$/.test(cell));
+    const amount = cells.find(cell => /^\+?[\d.]+,\d{2}\s*(€|EUR)$/.test(cell));
+    if (!date || !amount) throw new Error('Unrecognized E.ON payment format.');
+    const iso = date.split('.').reverse().join('-');
+    const cents = Number(amount.replace(/[^\d]/g,''));
+    if (new Date(iso).toISOString().slice(0,10)!==iso || !Number.isSafeInteger(cents)) throw new Error('Invalid E.ON payment.');
+    return [{date:iso,cents}];
+  });
+  return rows.length ? rows : undefined;
+}
+
 class SignInRequired extends Error {}
 
 type Session = { browser: Browser; context: BrowserContext; page: Page };
@@ -74,6 +89,26 @@ export function startEon(db: DB, dataDir: string) {
     }
   }
 
+  async function collectPayments(page:Page) {
+    const link = page.getByRole('link',{name:/^(Zahlungsvorgänge|Zahlungshistorie|Meine Zahlungen)$/i});
+    if (await link.count()!==1) return;
+    const target = new URL(await link.getAttribute('href') ?? '',page.url());
+    if (target.origin!==meterUrl.origin || target.pathname===meterUrl.pathname || !target.pathname.startsWith('/de/meineonda/')) return;
+    const response = await page.goto(target.href,{waitUntil:'domcontentloaded'});
+    if (!response?.ok() || new URL(page.url()).origin!==meterUrl.origin) return;
+    const table = page.getByRole('table');
+    try { await table.first().waitFor({timeout:5000}); } catch { return; }
+    if (await table.count()!==1 || await page.getByRole('button',{name:/mehr anzeigen|weiter|nächste/i}).count()) return;
+    const cells = await table.getByRole('row').evaluateAll(rows=>rows.map(row=>Array.from(row.querySelectorAll('td,[role=cell]'),cell=>cell.textContent?.trim()??'')));
+    const rows = postedPayments(cells);
+    if (rows) {
+      const through = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'}).format(Date.now());
+      const previous = JSON.parse(getSetting(db,'eon_payments')??'null') as {rows:typeof rows}|null;
+      if (previous && previous.rows.some(old=>!rows.some(row=>row.date===old.date && row.cents===old.cents))) return;
+      setSetting(db,'eon_payments',JSON.stringify({through,rows}));
+    }
+  }
+
   async function collect({ context, page }: Session) {
     await page.waitForURL((url) => url.origin === meterUrl.origin && url.pathname === meterUrl.pathname, { timeout: 20_000 });
     await page.waitForFunction(() => document.body.innerText.includes('Ablesegrund:'), { }, { timeout: 15_000 });
@@ -89,6 +124,9 @@ export function startEon(db: DB, dataDir: string) {
     });
     writeFileSync(file + '.new', JSON.stringify(state), { mode: 0o600 });
     renameSync(file + '.new', file);
+    if (new Set(rows.map(row=>row.meter)).size===1) {
+      await collectPayments(page).catch(() => console.warn('E.ON payment history could not be refreshed.'));
+    }
   }
 
   function status() {
