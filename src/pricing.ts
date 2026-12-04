@@ -23,7 +23,7 @@ export function readingPrice(prices:Prices, row: Pick<Reading,'value'|'unit'|'me
 }
 
 // Meter totals span reading intervals. Allocate consumption uniformly where a tariff changes.
-export function electricityCost(prices:Prices,kwh:number,start:number,end:number) {
+export function electricityCost(prices:Prices,kwh:number,start:number,end:number,baseYearDays=365) {
   if (!Number.isFinite(kwh) || kwh<0 || !(end>start)) return;
   const tariffs = (prices.electricity??[]).map(t=>({...t,begin:Date.parse(t.from),finish:t.until?Date.parse(t.until):Infinity})).sort((a,b)=>b.begin-a.begin);
   const edges = [...new Set([start,end,...tariffs.flatMap(t=>[t.begin,t.finish]).filter(t=>t>start && t<end)])].sort((a,b)=>a-b);
@@ -31,7 +31,7 @@ export function electricityCost(prices:Prices,kwh:number,start:number,end:number
   for (let i=1;i<edges.length;i++) {
     const t=tariffs.find(t=>t.begin<=edges[i-1] && t.finish>edges[i-1]);
     const span=edges[i]-edges[i-1];
-    cost+=kwh*span/(end-start)*(t?.perKwh??reference.electricity)+span/86400000*(t?.annualBase??0)/365;
+    cost+=kwh*span/(end-start)*(t?.perKwh??reference.electricity)+span/86400000*(t?.annualBase??0)/baseYearDays;
   }
   return cost;
 }

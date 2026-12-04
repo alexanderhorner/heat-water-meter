@@ -1,34 +1,37 @@
 import type { Dashboard } from './model';
-import { electricityCost, money } from './pricing';
+import { eonForecast } from './eonForecast';
+import { money } from './pricing';
 
-export function EonBalance({dashboard}:{dashboard:Dashboard}) {
-  const confirmed = dashboard.eonPayments;
-  const schedule = dashboard.eonSchedule;
-  const payments = confirmed ?? schedule;
-  const tariff = dashboard.prices?.electricity?.at(-1);
-  const start = Date.parse(tariff?.from ?? '');
-  const readings = dashboard.eonReadings;
-  const baseline = readings.filter(row => Date.parse(row.date)===start);
-  const latest = payments && readings.find(row => row.date<=payments.through && Date.parse(row.date)>start);
-  const comparable = latest && baseline.length===1 && baseline[0].meter===latest.meter && (confirmed || schedule?.meter===latest.meter) && readings.filter(row=>row.date===latest.date).length===1;
-  const end = Date.parse(payments?.through??'');
-  const firstYearEnd = new Date(start);
-  firstYearEnd.setUTCFullYear(firstYearEnd.getUTCFullYear()+1);
-  const cost = comparable && end<firstYearEnd.getTime()
-    ? electricityCost(dashboard.prices??{}, (latest.kwh-baseline[0].kwh)*(end-start)/(Date.parse(latest.date)-start), start,end)
-    : undefined;
-  const paid = tariff && payments?.rows.filter(row=>row.date>=tariff!.from && (confirmed ? row.date<=payments.through : row.date<payments.through)).reduce((sum,row)=>sum+row.cents,0);
-  const difference = cost===undefined || paid===undefined ? undefined : Math.round(cost*100)-paid;
-  const maximum = Math.max(1,cost??0,(paid??0)/100);
+const berlinDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
+function balanceLabel(cents: number) {
+  return cents > 0 ? 'Nachzahlung' : cents < 0 ? 'Guthaben' : 'Balanced';
+}
+
+export function EonBalance({dashboard}: {dashboard: Dashboard}) {
+  const forecast = eonForecast(dashboard, berlinDate.format(new Date()));
   const bonus = dashboard.prices?.electricityBonus;
+  const afterBonus = forecast && bonus !== undefined ? forecast.balance - Math.round(bonus * 100) : undefined;
   return <section className="panel eon-balance">
     <h2>E.ON electricity balance</h2>
-    {difference===undefined ? <p>{payments ? 'Waiting for comparable readings from the start of the first contract year.' : 'Waiting for E.ON’s posted payment history.'}</p> : <>
-      <strong className="metric-value">{money(Math.abs(difference)/100)}</strong> {difference>0?'Estimated Nachzahlung':difference<0?'Estimated Guthaben':'Estimated balanced'}
-      <dl>{[[confirmed?'Paid to E.ON':'Scheduled installments already due',paid!/100],['Estimated electricity charges',cost!]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{money(Number(value))}</dd><progress aria-label={String(label)} value={Number(value)} max={maximum}/></div>)}</dl>
-      {!confirmed && <p>Assumes past-due installments were paid. E.ON has yet to confirm those payments in the imported data.</p>}
-      <p>Through {payments!.through}. Usage since the {latest!.date} reading is projected at your average daily pace.</p>
+    {!forecast ? <p>A first-year estimate needs comparable meter readings, tariff data and E.ON’s installment schedule.</p> : <>
+      <p><strong className="metric-value">{money(Math.abs(forecast.balance) / 100)}</strong> Estimated {balanceLabel(forecast.balance)}</p>
+      <dl>
+        <div><dt>Estimated electricity charges</dt><dd>{money(forecast.charges / 100)}</dd></div>
+        <div><dt>Total expected installments</dt><dd>{money(forecast.payments / 100)}</dd></div>
+        {dashboard.eonPayments && <div><dt>Confirmed payments</dt><dd>{money(forecast.confirmed / 100)}</dd></div>}
+        <div><dt>Past installments assumed paid</dt><dd>{money(forecast.assumedPast / 100)}</dd></div>
+        <div><dt>Upcoming installments listed by E.ON</dt><dd>{money(forecast.upcoming / 100)}</dd></div>
+        <div><dt>Later installments at E.ON’s current rate</dt><dd>{money(forecast.projected / 100)}</dd></div>
+        {forecast.breakEven !== undefined && <div><dt>Average needed across {forecast.remainingCount} remaining installments</dt><dd>{money(forecast.breakEven / 100)}</dd></div>}
+      </dl>
+      <p>First contract year ends {forecast.endDate}. Usage after the {forecast.lastReading} reading follows your average daily use. E.ON schedule checked {dashboard.eonSchedule?.through}.</p>
+      <p>Past installments are based on the available E.ON records.</p>
     </>}
-    {bonus!==undefined && <p>First-bill bonus if eligible · {money(bonus)}{difference!==undefined && ' · Estimated '+(difference/100-bonus>0?'Nachzahlung ':'Guthaben ')+money(Math.abs(difference/100-bonus))+' if credited'}</p>}
+    {bonus !== undefined && <p>First-bill bonus if eligible · {money(bonus)}
+      {afterBonus !== undefined && ' · Estimated '+balanceLabel(afterBonus)+' '+money(Math.abs(afterBonus) / 100)+' if credited'}
+    </p>}
   </section>;
 }

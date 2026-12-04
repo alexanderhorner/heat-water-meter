@@ -4,6 +4,7 @@ import { chromium } from 'playwright-core';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { digest, getSetting, setSetting, transaction } from './db.ts';
 import type { DB } from './db.ts';
+import type { EonSchedule } from '../src/model.ts';
 
 const meterUrl = new URL('https://www.eon.de/de/meineonda/mein-zaehlerstand.html');
 const authOrigin = 'https://auth.eon.de';
@@ -45,17 +46,33 @@ export function postedPayments(table: string[][]) {
 }
 
 export function scheduledPayments(text: string) {
-  const rows = [...text.matchAll(/am (\d{2})\.(\d{2})\.(\d{4}) fällig\s+Betrag:\s*([\d.]+),([\d]{2})\s*€/gi)]
+  const rows = [...text.matchAll(/am\s+(\d{2})\.(\d{2})\.(\d{4})\s+fällig\s+Betrag:\s*([\d.]+),(\d{2})\s*€/gi)]
     .map(([,day,month,year,euros,cents])=>({
       date: year+'-'+month+'-'+day,
       cents: Number(euros.replaceAll('.',''))*100+Number(cents),
     }));
   if (!rows.length || rows.some(row=>!Number.isSafeInteger(row.cents) ||
       new Date(row.date).toISOString().slice(0,10)!==row.date)) throw new Error('Unrecognized E.ON installment schedule.');
-  return rows;
+  const byDate = new Map<string, number>();
+  for (const {date, cents} of rows) {
+    if (byDate.has(date) && byDate.get(date)!==cents) throw new Error('Conflicting E.ON installments.');
+    byDate.set(date, cents);
+  }
+  return [...byDate].map(([date,cents])=>({date,cents}));
+}
+
+export function monthlyInstallment(text: string): EonSchedule['monthly'] {
+  const amounts = [...text.matchAll(/^Aktueller Abschlag:[^\S\r\n]*([\d.]+)(?:,(\d{2}))?\s*€/gim)];
+  const dates = [...text.matchAll(/^Fälligkeit:\s*Jeden\s+(\d{1,2})\.\s+eines Monats/gim)];
+  if (amounts.length!==1 || dates.length!==1) return;
+  const [, euros, fraction = '00'] = amounts[0];
+  const cents = Number(euros.replaceAll('.',''))*100+Number(fraction);
+  const day = Number(dates[0][1]);
+  if (Number.isSafeInteger(cents) && day>=1 && day<=31) return {day,cents};
 }
 
 class SignInRequired extends Error {}
+class SecurityCheckRequired extends Error {}
 
 type Session = { browser: Browser; context: BrowserContext; page: Page };
 type Pending = Session & { expires: number; timer: NodeJS.Timeout };
@@ -100,29 +117,40 @@ export function startEon(db: DB, dataDir: string) {
     }
   }
 
+  async function openPaymentPage(page: Page, target: URL) {
+    const response = await page.goto(target.href,{waitUntil:'domcontentloaded'});
+    if (new URL(page.url()).origin===authOrigin) throw new SignInRequired();
+    if (await response?.headerValue('cf-mitigated')==='challenge') throw new SecurityCheckRequired('E.ON asked for a browser security check.');
+    return response?.ok() && new URL(page.url()).origin===target.origin;
+  }
+
   async function collectSchedule(page:Page, meter:string) {
     const target = new URL('/de/meineonda/mein-abschlag.html',meterUrl);
-    const response = await page.goto(target.href,{waitUntil:'domcontentloaded'});
-    if (!response?.ok() || new URL(page.url()).origin!==target.origin) return;
+    if (!await openPaymentPage(page,target)) return;
     await page.getByText(/^Aktueller Abschlag:/).first().waitFor();
+    await page.getByText(/^am\s+\d{2}\.\d{2}\.\d{4}\s+fällig$/i).first().waitFor();
     const body = await page.locator('body').innerText();
     const meters = [...body.matchAll(/Zählernummer:\s*([^\r\n]+)/gi)];
     if (meters.length!==1 || digest(meters[0][1].trim())!==meter) return;
     const rows = scheduledPayments(body);
     const through = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'}).format(Date.now());
-    const previous = JSON.parse(getSetting(db,'eon_schedule')??'null') as {meter:string;rows:typeof rows}|null;
+    const previous = JSON.parse(getSetting(db,'eon_schedule')??'null') as EonSchedule|null;
     const retained = previous?.meter===meter ? previous.rows.filter(row=>row.date<=through) : [];
     const byDate = new Map([...retained,...rows].map(row=>[row.date,row]));
-    setSetting(db,'eon_schedule',JSON.stringify({through,rows:[...byDate.values()],meter}));
+    const schedule: EonSchedule = {through,rows:[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date)),meter,monthly:monthlyInstallment(body)};
+    setSetting(db,'eon_schedule',JSON.stringify(schedule));
   }
 
-  async function collectPayments(page:Page) {
+  async function paymentHistoryTarget(page:Page) {
     const link = page.getByRole('link',{name:/^(Zahlungsvorgänge|Zahlungshistorie|Meine Zahlungen)$/i});
-    if (await link.count()!==1) return false;
+    if (await link.count()!==1) return;
     const target = new URL(await link.getAttribute('href') ?? '',page.url());
     if (target.origin!==meterUrl.origin || target.pathname===meterUrl.pathname || !target.pathname.startsWith('/de/meineonda/')) return;
-    const response = await page.goto(target.href,{waitUntil:'domcontentloaded'});
-    if (!response?.ok() || new URL(page.url()).origin!==meterUrl.origin) return;
+    return target;
+  }
+
+  async function collectPayments(page:Page,target:URL) {
+    if (!await openPaymentPage(page,target)) return;
     const table = page.getByRole('table');
     try { await table.first().waitFor({timeout:5000}); } catch { return; }
     if (await table.count()!==1 || await page.getByRole('button',{name:/mehr anzeigen|weiter|nächste/i}).count()) return;
@@ -133,7 +161,6 @@ export function startEon(db: DB, dataDir: string) {
       const previous = JSON.parse(getSetting(db,'eon_payments')??'null') as {rows:typeof rows}|null;
       if (previous && previous.rows.some(old=>!rows.some(row=>row.date===old.date && row.cents===old.cents))) return;
       setSetting(db,'eon_payments',JSON.stringify({through,rows}));
-      return true;
     }
   }
 
@@ -153,10 +180,16 @@ export function startEon(db: DB, dataDir: string) {
     writeFileSync(file + '.new', JSON.stringify(state), { mode: 0o600 });
     renameSync(file + '.new', file);
     if (new Set(rows.map(row=>row.meter)).size===1) {
-      try {
-        if (!await collectPayments(page)) await collectSchedule(page,rows[0].meter);
-      } catch {
-        console.warn('E.ON payment information could not be refreshed.');
+      const historyLink = await paymentHistoryTarget(page);
+      const imports = [() => collectSchedule(page,rows[0].meter)];
+      if (historyLink) imports.push(() => collectPayments(page,historyLink));
+      for (const refresh of imports) {
+        try {
+          await refresh();
+        } catch (error) {
+          if (error instanceof SignInRequired || error instanceof SecurityCheckRequired) throw error;
+          console.warn('E.ON payment information could not be fully refreshed.');
+        }
       }
     }
   }
