@@ -7,6 +7,12 @@ An installable, single-owner dashboard for BRUNATA-METRONA Köln’s BRUdirekt p
 - Generates weekly recaps and monthly reports in Europe/Berlin. A monthly report waits for the provider to publish the preceding month, up to the 21st. Estimates are excluded from usage averages, reports, and anomaly detection. Heating alerts use comparable months from previous years. Water alerts require at least three preceding readings.
 - Uses passkeys with device verification, strict HTTPS session cookies, and private authenticated API responses. Web Push messages contain a generic title and open the private Activity view. On iPhone and iPad, install the app from Safari before enabling push.
 
+## E.ON electricity
+
+Settings can connect to Mein E.ON using its email-code sign-in. The dashboard keeps the resulting browser session in the private state directory and checks saved meter readings daily. It imports the reading date, cumulative kWh and reason, and keeps previous imports if a check fails. Renew sign-in in Settings if the provider expires the session. Use the E.ON link to submit readings on the provider's site.
+
+To enable this connection on the VPS, provision Chromium and Xvfb with `xvfb-run` and `xauth`. Place a Chromium distribution compatible with Playwright under `/opt/heat-water-meter/eon-chromium`, install `deploy/eon-browser` at `/opt/heat-water-meter/eon-browser` with mode `0755`, and install `deploy/heat-water-meter-eon.conf` as `/etc/systemd/system/heat-water-meter.service.d/eon.conf`. Reload systemd before the release restart. Protect the session file like credentials and keep it outside exports and database backups.
+
 ## Development
 
 Run `npm ci`, `npm run check` and `npm run build` with Node 24. Run `npm start` and open `http://localhost:8082`. `METER_DATA_DIR` configures the private state directory, and the optional `METER_BRUNATA_FILE` accepts a private JSON file containing `username` and `password`.

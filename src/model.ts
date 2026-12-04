@@ -32,7 +32,24 @@ export interface ElectricityReading {
   kwh: number;
 }
 
+export interface EonReading {
+  meter: string;
+  date: string;
+  kwh: number;
+  reason: string;
+}
+
+export interface EonStatus {
+  enabled: boolean;
+  connected: boolean;
+  codePending: boolean;
+  busy: boolean;
+  lastSuccess: number | null;
+  issue: string | null;
+}
+
 export interface Dashboard {
+  eonReadings: EonReading[];
   electricityReadings: ElectricityReading[];
   readings: Reading[];
   manualWaterReadings: ManualWaterReading[];

@@ -8,10 +8,11 @@ import { existsSync, statfsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { z } from 'zod';
 import { authRoutes } from './auth.ts';
-import { allReadings, electricityReadings, getSetting, manualWaterReadings, openDatabase, transaction } from './db.ts';
+import { allReadings, electricityReadings, eonReadings, getSetting, manualWaterReadings, openDatabase, transaction } from './db.ts';
 import { pushKeys, subscriptionSchema } from './push.ts';
 import { dataDir, databasePath } from './settings.ts';
 import { startWorker, syncState } from './sync.ts';
+import { startEon } from './eon.ts';
 import type { Dashboard, Notice } from '../src/model.ts';
 
 process.umask(0o077);
@@ -40,6 +41,48 @@ app.setErrorHandler((error, _request, reply) => {
 
 const owner = authRoutes(app, db, origin);
 const privateRoute = { preHandler: owner };
+const eon = startEon(db, dataDir);
+const eonAction = { ...privateRoute, config: { rateLimit: { max: 4, timeWindow: '1 minute' } } };
+app.get('/api/eon', privateRoute, async () => eon.status());
+const eonCredentials = z.object({ email: z.email().max(254), password: z.string().min(1).max(512) });
+app.post('/api/eon/connect', eonAction, async (request, reply) => {
+  const credential = eonCredentials.safeParse(request.body);
+  if (!credential.success) return reply.code(400).send({ error: 'Enter your E.ON email and password.' });
+  if (!eon.status().enabled) return reply.code(503).send({ error: 'The VPS browser is unavailable.' });
+  try {
+    await eon.connect(credential.data.email, credential.data.password);
+    return eon.status();
+  } catch {
+    return reply.code(409).send({ error: 'E.ON sign-in could not continue. Check your credentials or try again later.' });
+  }
+});
+app.post('/api/eon/verify', eonAction, async (request, reply) => {
+  const verification = z.object({ code: z.string().regex(/^\d{6}$/) }).safeParse(request.body);
+  if (!verification.success) return reply.code(400).send({ error: 'Enter the six-digit code from E.ON.' });
+  try {
+    await eon.verify(verification.data.code);
+    return eon.status();
+  } catch {
+    const status = eon.status();
+    return reply.code(409).send({ error: status.codePending ? 'E.ON could not verify this code. Check the latest email and try again.' : 'E.ON could not finish sign-in. Start again from Settings.' });
+  }
+});
+app.post('/api/eon/sync', eonAction, async (_request, reply) => {
+  try {
+    await eon.sync();
+    return eon.status();
+  } catch {
+    return reply.code(409).send({ error: eon.status().connected ? 'E.ON readings could not be refreshed. Try again later.' : 'Sign in to E.ON again to refresh readings.' });
+  }
+});
+app.post('/api/eon/cancel', eonAction, async () => {
+  await eon.cancel();
+  return eon.status();
+});
+app.delete('/api/eon', eonAction, async () => {
+  await eon.disconnect();
+  return eon.status();
+});
 app.get('/api/health', async (_request, reply) => {
   const disk = statfsSync(dataDir);
   const heartbeat = Number(getSetting(db, 'worker_heartbeat') ?? 0);
@@ -53,6 +96,7 @@ app.get('/api/dashboard', privateRoute, async (): Promise<Dashboard> => {
   return {
     readings: readings.filter((r) => r.role !== 'estimate' || !published.has(key(r))),
     electricityReadings: electricityReadings(db, 10),
+    eonReadings: eonReadings(db, 40),
     manualWaterReadings: manualWaterReadings(db, 10),
     notices: db.prepare('SELECT id,created_at AS createdAt,kind,title,body FROM notices ORDER BY created_at DESC LIMIT 60').all() as unknown as Notice[],
     scopes: db.prepare('SELECT id,label FROM scopes ORDER BY label').all() as Dashboard['scopes'],
@@ -81,7 +125,7 @@ app.post('/api/electricity-readings', privateRoute, async (request, reply) => {
 
 app.get('/api/export', privateRoute, async (_request, reply) => {
   const snapshots = db.prepare('SELECT source,first_seen AS firstSeen,last_seen AS lastSeen,content FROM snapshots ORDER BY id').all().map((row) => ({ source: row.source, firstSeen: row.firstSeen, lastSeen: row.lastSeen, chart: gunzipSync(row.content as Uint8Array).toString('utf8') }));
-  return reply.header('Content-Disposition', 'attachment; filename="heat-water-archive.json"').send({ readings: allReadings(db), manualWaterReadings: manualWaterReadings(db), electricityReadings: electricityReadings(db), snapshots });
+  return reply.header('Content-Disposition', 'attachment; filename="heat-water-archive.json"').send({ readings: allReadings(db), manualWaterReadings: manualWaterReadings(db), electricityReadings: electricityReadings(db), eonReadings: eonReadings(db), snapshots });
 });
 app.post('/api/push', privateRoute, async (request, reply) => {
   const parsed = subscriptionSchema.safeParse(request.body);
@@ -126,6 +170,6 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, async ()
   if (closing) return;
   closing = true;
   await app.close();
-  await stop();
+  await Promise.all([stop(), eon.stop()]);
   db.close();
 });

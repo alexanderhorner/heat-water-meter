@@ -163,3 +163,7 @@ th, td { padding: 8px; font-size: .9rem; }
 .jump-links a:hover { text-decoration:underline; }
 .workspace h2[id] { scroll-margin-top:24px; }
 @media (max-width:680px) { .workspace h2[id] { scroll-margin-top:122px; } }
+
+.eon-form { display: grid; gap: 10px; margin-top: 12px; }
+.eon-form label { display: grid; gap: 5px; }
+.eon-form .actions { margin-top: 0; }

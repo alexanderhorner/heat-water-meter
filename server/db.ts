@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import type { ElectricityReading, ManualWaterReading, Notice, Reading } from '../src/model.ts';
+import type { ElectricityReading, EonReading, ManualWaterReading, Notice, Reading } from '../src/model.ts';
 
 export function openDatabase(path: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { mode: 0o700, recursive: true });
@@ -22,6 +22,14 @@ export function openDatabase(path: string) {
       PRIMARY KEY (scope, series, period, unit)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS reading_period ON readings (period DESC);
+    CREATE TABLE IF NOT EXISTS eon_readings (
+      meter TEXT NOT NULL,
+      reading_date TEXT NOT NULL,
+      kwh REAL NOT NULL CHECK (kwh >= 0),
+      reason TEXT NOT NULL,
+      PRIMARY KEY (meter, reading_date, kwh, reason)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS eon_reading_date ON eon_readings (reading_date DESC);
     CREATE TABLE IF NOT EXISTS electricity_readings (
       id INTEGER PRIMARY KEY,
       recorded_at INTEGER NOT NULL,
@@ -108,4 +116,8 @@ export function addNotice(db: DB, notice: Notice) {
 
 export function electricityReadings(db: DB, limit = -1): ElectricityReading[] {
   return db.prepare('SELECT id, recorded_at AS recordedAt, kwh FROM electricity_readings ORDER BY id DESC LIMIT ?').all(limit) as unknown as ElectricityReading[];
+}
+
+export function eonReadings(db: DB, limit = -1): EonReading[] {
+  return db.prepare('SELECT meter, reading_date AS date, kwh, reason FROM eon_readings ORDER BY reading_date DESC, meter, kwh DESC LIMIT ?').all(limit) as unknown as EonReading[];
 }

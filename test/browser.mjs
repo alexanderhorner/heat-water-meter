@@ -79,7 +79,7 @@ try {
  await page.getByRole('button',{name:'Settings'}).click();
  await page.getByRole('heading',{name:'Source connection'}).waitFor();
  assert.equal(await page.getByRole('link',{name:'Enter Zählerstand on E.ON'}).getAttribute('href'),eonMeterUrl);
- assert.equal(await page.getByRole('link',{name:'Sign in to Mein E.ON'}).getAttribute('href'),'https://www.eon.de/de/mein-eon.html');
+ assert.equal(await page.getByRole('link',{name:'Open Mein E.ON'}).getAttribute('href'),'https://www.eon.de/de/mein-eon.html');
  const exported=await page.request.get(base+'/api/export'); assert.equal(exported.status(),200);
  const archive = await exported.json();
  assert.equal(archive.readings.length,10);

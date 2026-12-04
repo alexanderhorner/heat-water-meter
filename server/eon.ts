@@ -1,0 +1,205 @@
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium } from 'playwright-core';
+import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { digest, getSetting, setSetting, transaction } from './db.ts';
+import type { DB } from './db.ts';
+
+const meterUrl = 'https://www.eon.de/de/meineonda/mein-zaehlerstand.html';
+const authOrigin = 'https://auth.eon.de';
+const hour = 60 * 60_000;
+const codeLifetime = 5 * 60_000;
+const readingPattern = /am\s+(\d{2})\.(\d{2})\.(\d{4})\s+abgelesen\s+Zählerstand:\s*([\d.,]+)\s*kWh\s+Ablesegrund:\s*([^\r\n]+)/gi;
+
+export function parseEonReadings(text: string) {
+  const meterSections = [...text.matchAll(/Zählernummer:\s*([^\r\n]+)/gi)];
+  const rows = meterSections.flatMap((section, index) => {
+    const meter = digest(section[1].trim());
+    const body = text.slice(section.index + section[0].length, meterSections[index + 1]?.index);
+    return [...body.matchAll(readingPattern)].map(([, day, month, year, total, reason]) => {
+      const date = `${year}-${month}-${day}`;
+      const kwh = Number(total.replaceAll('.', '').replace(',', '.'));
+      if (!Number.isFinite(kwh) || new Date(date).toISOString().slice(0, 10) !== date) {
+        throw new Error('Invalid E.ON reading.');
+      }
+      return { meter, date, kwh, reason: reason.trim() };
+    });
+  });
+  if (!rows.length) throw new Error('No E.ON readings were recognized.');
+  return rows;
+}
+
+class SignInRequired extends Error {}
+
+type Session = { browser: Browser; context: BrowserContext; page: Page };
+type Pending = Session & { expires: number; timer: NodeJS.Timeout };
+
+export function startEon(db: DB, dataDir: string) {
+  const executablePath = process.env.METER_EON_BROWSER;
+  const file = join(dataDir, 'eon-session.json');
+  let pending: Pending | undefined;
+  let active: Promise<unknown> | undefined;
+  let stopping = false;
+
+  async function closePending() {
+    const session = pending;
+    if (!session) return;
+    pending = undefined;
+    clearTimeout(session.timer);
+    await session.browser.close();
+  }
+
+  function run<T>(action: () => Promise<T>): Promise<T> {
+    if (active || stopping) throw new Error('An E.ON operation is already running.');
+    const task = action().finally(() => { active = undefined; });
+    active = task;
+    return task;
+  }
+
+  async function open(state?: Awaited<ReturnType<BrowserContext['storageState']>>): Promise<Session> {
+    if (!executablePath) throw new Error('The E.ON browser is unavailable.');
+    const browser = await chromium.launch({ executablePath, headless: false, timeout: 15_000 });
+    try {
+      const context = await browser.newContext({ locale: 'de-DE', timezoneId: 'Europe/Berlin', storageState: state });
+      const page = await context.newPage();
+      page.setDefaultTimeout(10_000);
+      const response = await page.goto(meterUrl, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+      if (await response?.headerValue('cf-mitigated') === 'challenge') {
+        throw new Error('E.ON asked for a browser security check.');
+      }
+      return { browser, context, page };
+    } catch (error) {
+      await browser.close();
+      throw error;
+    }
+  }
+
+  async function collect({ context, page }: Session) {
+    await page.waitForURL((url) => url.href === meterUrl, { timeout: 15_000 });
+    await page.getByText('Ablesegrund:', { exact: false }).first().waitFor();
+    const rows = parseEonReadings(await page.locator('body').innerText());
+    const state = await context.storageState({ indexedDB: true });
+    const upsert = db.prepare(`INSERT INTO eon_readings (meter, reading_date, kwh, reason) VALUES (?,?,?,?)
+      ON CONFLICT (meter, reading_date, kwh, reason) DO NOTHING`);
+    transaction(db, () => {
+      for (const { meter, date, kwh, reason } of rows) upsert.run(meter, date, kwh, reason);
+      setSetting(db, 'eon_last_success', String(Date.now()));
+      setSetting(db, 'eon_next_sync', String(Date.now() + 24 * hour));
+      setSetting(db, 'eon_issue', '');
+    });
+    writeFileSync(file + '.new', JSON.stringify(state), { mode: 0o600 });
+    renameSync(file + '.new', file);
+  }
+
+  function status() {
+    return {
+      enabled: Boolean(executablePath),
+      connected: existsSync(file) && getSetting(db, 'eon_issue') !== 'renew',
+      codePending: Boolean(pending && pending.expires > Date.now()),
+      busy: Boolean(active),
+      lastSuccess: Number(getSetting(db, 'eon_last_success')) || null,
+      issue: getSetting(db, 'eon_issue') || null,
+    };
+  }
+
+  const connect = (email: string, password: string) => run(async () => {
+    await closePending();
+    const session = await open();
+    const { browser, page } = session;
+    try {
+      const emailInput = page.locator('#username');
+      await emailInput.waitFor();
+      if (new URL(page.url()).origin !== authOrigin) throw new Error('Unrecognized E.ON sign-in page.');
+      const reject = page.getByRole('button', { name: 'Ich bin nicht einverstanden', exact: true });
+      if (await reject.isVisible()) await reject.click();
+      await emailInput.fill(email);
+      const submit = page.getByRole('button', { name: 'Anmelden', exact: true });
+      await submit.click();
+      const passwordInput = page.locator('input[type=password]:visible');
+      await passwordInput.waitFor();
+      if (new URL(page.url()).origin !== authOrigin) throw new Error('Unrecognized E.ON sign-in page.');
+      await passwordInput.fill(password);
+      await submit.click();
+      await page.locator('input[name=code]:visible').or(page.getByText('Ablesegrund:', { exact: false }).first()).waitFor();
+      if (new URL(page.url()).origin === authOrigin) {
+        const expires = Date.now() + codeLifetime;
+        const timer = setTimeout(() => {
+          if (!active && pending?.expires === expires) void closePending().catch(() => {});
+        }, codeLifetime);
+        timer.unref();
+        pending = { ...session, expires, timer };
+      } else {
+        await collect(session);
+      }
+    } finally {
+      if (pending?.browser !== browser) await browser.close();
+    }
+  });
+
+  const verify = (code: string) => run(async () => {
+    const session = pending;
+    if (!session || session.expires <= Date.now()) {
+      await closePending();
+      throw new Error('The E.ON code expired. Start sign-in again.');
+    }
+    const { page } = session;
+    if (new URL(page.url()).origin !== authOrigin) throw new Error('Unrecognized E.ON verification page.');
+    const field = page.locator('input[name=code]:visible');
+    await field.fill(code);
+    const remember = page.locator('input[name=rememberBrowser]');
+    if (await remember.isVisible()) await remember.check();
+    await page.getByRole('button', { name: 'Fortfahren', exact: true }).click();
+    try {
+      await collect(session);
+    } finally {
+      if (new URL(page.url()).origin !== authOrigin || Date.now() >= session.expires) await closePending();
+    }
+  });
+
+  const sync = () => run(async () => {
+    if (!status().connected || pending) throw new Error('Sign in to E.ON before syncing.');
+    let session: Session | undefined;
+    try {
+      const state = JSON.parse(readFileSync(file, 'utf8'));
+      session = await open(state);
+      if (new URL(session.page.url()).origin === authOrigin) throw new SignInRequired();
+      await collect(session);
+    } catch (error) {
+      const renew = error instanceof SignInRequired || (session && new URL(session.page.url()).origin === authOrigin);
+      setSetting(db, 'eon_issue', renew ? 'renew' : 'retry');
+      setSetting(db, 'eon_next_sync', String(Date.now() + 6 * hour));
+      throw error;
+    } finally {
+      await session?.browser.close();
+    }
+  });
+
+  const tick = () => {
+    if (active || stopping) return;
+    if (pending && pending.expires <= Date.now()) {
+      void run(closePending).catch(() => {});
+      return;
+    }
+    if (executablePath && !pending && status().connected && Number(getSetting(db, 'eon_next_sync') ?? 0) <= Date.now()) {
+      void sync().catch(() => console.warn('E.ON background sync did not complete.'));
+    }
+  };
+  const timer = setInterval(tick, 60_000);
+  timer.unref();
+  return {
+    status, connect, verify, sync,
+    cancel: () => run(closePending),
+    disconnect: () => run(async () => {
+      await closePending();
+      if (existsSync(file)) unlinkSync(file);
+      if (existsSync(file + '.new')) unlinkSync(file + '.new');
+      setSetting(db, 'eon_issue', '');
+    }),
+    stop: async () => {
+      stopping = true;
+      clearInterval(timer);
+      await active?.catch(() => {});
+      await closePending();
+    },
+  };
+}

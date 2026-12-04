@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import type { FormEvent } from 'react';
-import type { Dashboard, Reading } from './model.ts';
+import type { Dashboard, EonStatus, Reading } from './model.ts';
 import { buildingPair, offsetMonth } from './insights.ts';
 import './styles.css';
 
@@ -226,8 +226,82 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
 
 const eonMeterUrl = 'https://www.eon.de/de/meineonda/mein-zaehlerstand.html';
 const eonLoginUrl = 'https://www.eon.de/de/mein-eon.html';
+const eonDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' });
 
-function ElectricityReadings({ readings, onSave }: { readings: Dashboard['electricityReadings']; onSave: () => void }) {
+function EonConnection({ refresh }: { refresh: () => void }) {
+  const [status, setStatus] = useState<EonStatus>();
+  const [connecting, setConnecting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let mounted = true;
+    void api<EonStatus>('eon').then((value) => { if (mounted) setStatus(value); })
+      .catch((failure) => { if (mounted) setError(message(failure)); });
+    return () => { mounted = false; };
+  }, []);
+
+  async function action(path: string, method = 'POST', body?: unknown) {
+    setBusy(true);
+    setError('');
+    try {
+      const current = await api<EonStatus>(path, method, body);
+      setStatus(current);
+      setConnecting(false);
+      if (current.connected) refresh();
+    } catch (failure) {
+      setError(message(failure));
+      try { setStatus(await api<EonStatus>('eon')); } catch { /* retain the action error */ }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    if (status?.codePending) {
+      void action('eon/verify', 'POST', { code: String(values.get('code')).trim() });
+    } else {
+      const password = form.elements.namedItem('password') as HTMLInputElement;
+      const body = { email: String(values.get('email')).trim(), password: password.value };
+      password.value = '';
+      void action('eon/connect', 'POST', body);
+    }
+  }
+
+  return <section className="panel settings-panel" aria-labelledby="eon-settings-title">
+    <h2 id="eon-settings-title">Mein E.ON</h2>
+    {status?.connected && <p>Checks saved readings daily. Last successful check {when(status.lastSuccess)}.</p>}
+    {status?.issue === 'renew' && <p role="status">Your E.ON session expired. Sign in again to resume automatic checks.</p>}
+    {status?.issue === 'retry' && <p role="status">The last check failed. The tracker will retry in six hours.</p>}
+    {status && !status.enabled && <p>The automatic connection is unavailable on this server.</p>}
+    {status?.enabled && (status.codePending || connecting) && <form className="eon-form" onSubmit={submit}>
+      {status.codePending ? <label>Email verification code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required disabled={busy} /></label> : <>
+        <label>E.ON email<input name="email" type="email" autoComplete="username" required disabled={busy} /></label>
+        <label>E.ON password<input name="password" type="password" autoComplete="current-password" required disabled={busy} /></label>
+      </>}
+      <div className="actions">
+        <button className="primary" type="submit" disabled={busy}>{status.codePending ? 'Verify and import' : 'Sign in'}</button>
+        <button className="secondary" type="button" disabled={busy} onClick={() => status.codePending ? void action('eon/cancel') : setConnecting(false)}>Cancel</button>
+      </div>
+    </form>}
+    {error && <p className="error" role="alert">{error}</p>}
+    {busy && <p role="status">Contacting E.ON…</p>}
+    <div className="actions">
+      {status?.enabled && !status.codePending && !connecting && <button className="secondary" disabled={busy} onClick={() => setConnecting(true)}>{status.connected ? 'Renew sign-in' : 'Connect E.ON'}</button>}
+      {status?.connected && !status.codePending && !connecting && <>
+        <button className="secondary" disabled={busy} onClick={() => void action('eon/sync')}>Refresh readings</button>
+        <button className="secondary" disabled={busy} onClick={() => void action('eon', 'DELETE')}>Disconnect</button>
+      </>}
+      <a className="secondary button" href={eonLoginUrl} target="_blank" rel="noopener noreferrer">Open Mein E.ON</a>
+      <a className="secondary button" href={eonMeterUrl} target="_blank" rel="noopener noreferrer">Enter Zählerstand on E.ON</a>
+    </div>
+  </section>;
+}
+
+function ElectricityReadings({ readings, imported, onSave }: { readings: Dashboard['electricityReadings']; imported: Dashboard['eonReadings']; onSave: () => void }) {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; error: boolean }>();
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -250,6 +324,12 @@ function ElectricityReadings({ readings, onSave }: { readings: Dashboard['electr
 
   return <section className="panel manual-water" aria-labelledby="electricity-title">
     <h2 id="electricity-title">Electricity meter readings</h2>
+    {imported.length > 0 && <div className="table-scroll"><table aria-label="Readings imported from E.ON">
+      <thead><tr><th scope="col">E.ON reading date</th><th scope="col">Meter total (kWh)</th><th scope="col">Reason</th></tr></thead>
+      <tbody>{imported.map((row) => <tr key={JSON.stringify([row.meter, row.date, row.kwh, row.reason])}>
+        <td><time dateTime={row.date}>{eonDate.format(new Date(row.date))}</time></td><td>{meterAmount.format(row.kwh)}</td><td>{row.reason}</td>
+      </tr>)}</tbody>
+    </table></div>}
     <p>Save the cumulative kWh shown on your meter. Submit it separately in Mein E.ON.</p>
     <form onSubmit={save}>
       <label>Electricity meter (kWh)<input name="kwh" type="number" inputMode="decimal" min="0" step="any" required disabled={busy} /></label>
@@ -292,14 +372,14 @@ function Overview({ dashboard, go, onManualSave }: { dashboard: Dashboard; go: (
         })}
       </div> : <p className="benchmark metric-note">Building comparison unavailable for this month</p>}
     </section>;
-  })}</div><Chart key={scope?.id} data={readings} /><ReadingExplorer data={readings} /><ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onManualSave} /><ElectricityReadings readings={dashboard.electricityReadings} onSave={onManualSave} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
+  })}</div><Chart key={scope?.id} data={readings} /><ReadingExplorer data={readings} /><ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onManualSave} /><ElectricityReadings readings={dashboard.electricityReadings} imported={dashboard.eonReadings} onSave={onManualSave} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
 }
 
 function Activity({ dashboard }: { dashboard: Dashboard }) {
   return <><header className="page-heading"><div><h1>Activity</h1><p>Usage reports, unusual readings, and connection updates.</p></div></header><section className="panel activity" aria-label="Reports and alerts">{dashboard.notices.length ? dashboard.notices.map((notice) => <article key={notice.id}><span className="icon-tile aqua"><Icon name={notice.kind === 'anomaly' ? 'activity' : notice.kind === 'sync' ? 'clock' : 'bell'} /></span><div><h2>{notice.title}</h2><p>{notice.body}</p><time dateTime={new Date(notice.createdAt).toISOString()}>{when(notice.createdAt)}</time></div></article>) : <p className="empty">Reports and alerts will appear here as they are generated.</p>}</section></>;
 }
 
-function Settings({ dashboard, onSignOut }: { dashboard: Dashboard; onSignOut: () => void }) {
+function Settings({ dashboard, onSignOut, refresh }: { dashboard: Dashboard; onSignOut: () => void; refresh: () => void }) {
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
   const [sub, setSub] = useState<PushSubscription | null>(null);
@@ -325,14 +405,7 @@ function Settings({ dashboard, onSignOut }: { dashboard: Dashboard; onSignOut: (
   }
   return <><header className="page-heading"><div><h1>Settings</h1><p>Manage your source connection, alerts and passkeys.</p></div></header><div className="settings-grid">
     <section className="panel settings-panel"><header className="section-header"><div><h2>Source connection</h2><p>BRUNATA-METRONA Köln</p></div><SyncBadge sync={dashboard.sync} /></header><dl><div><dt>Last successful check</dt><dd>{when(dashboard.sync.lastSuccess)}</dd></div><div><dt>Last attempt</dt><dd>{when(dashboard.sync.lastAttempt)}</dd></div><div><dt>Next check</dt><dd>{when(dashboard.sync.nextAttempt)}</dd></div><div><dt>Chart snapshots kept</dt><dd>{dashboard.sync.snapshots}</dd></div></dl>{dashboard.sync.issue && <p className="error">{dashboard.sync.issue}</p>}<a className="secondary button" href="/api/export">Download archive</a></section>
-    <section className="panel settings-panel">
-      <h2>Mein E.ON</h2>
-      <p>Sign in on E.ON with your email, password and email verification code.</p>
-      <div className="actions">
-        <a className="secondary button" href={eonLoginUrl} target="_blank" rel="noopener noreferrer">Sign in to Mein E.ON</a>
-        <a className="secondary button" href={eonMeterUrl} target="_blank" rel="noopener noreferrer">Enter Zählerstand on E.ON</a>
-      </div>
-    </section>
+    <EonConnection refresh={refresh} />
     <section className="panel settings-panel"><span className="icon-tile aqua"><Icon name="bell" /></span><h2>Notifications</h2><p>Get weekly recaps, monthly usage reports, and alerts for unusual usage or a sync problem.</p><div className="actions"><button className="secondary" disabled={!supportsPush || busy} onClick={() => void action(togglePush)}>{sub ? 'Turn off on this device' : 'Enable on this device'}</button>{sub && <button className="secondary" disabled={busy} onClick={() => void action(async () => { await api('push/test', 'POST', { endpoint: sub.endpoint }); setFeedback('A test notification is queued.'); })}>Send test</button>}</div>{!supportsPush && <p className="muted">On iPhone or iPad, add the app to your Home Screen and open it there to enable push.</p>}</section>
     <section className="panel settings-panel"><span className="icon-tile aqua"><Icon name="lock" /></span><h2>Passkeys</h2><p>Add a second passkey so you retain access if you lose a device.</p><div className="actions"><button className="secondary" disabled={busy} onClick={() => void action(async () => { await addPasskey(); setFeedback('Passkey added.'); })}>Add passkey</button><button className="secondary" disabled={busy} onClick={() => void action(async () => { await api('sign-out', 'POST'); onSignOut(); })}>Sign out</button></div></section>
     {feedback && <p role="status" className="feedback">{feedback}</p>}
@@ -369,7 +442,7 @@ function App() {
   if (session && !session.signedIn) return <Login needsSetup={session.needsSetup} onSignIn={() => setSession({ signedIn: true, needsSetup: false })} />;
   const retry = () => { setError(''); setReload((value) => value + 1); };
   if (!dashboard) return <main className="entry"><Brand /><section className="panel entry-card"><p role="status">{error || 'Loading your dashboard…'}</p>{error && <button className="secondary" onClick={retry}>Try again</button>}</section></main>;
-  return <div className="shell"><aside><Brand /><nav aria-label="Main navigation">{Object.entries(viewNames).map(([id, label]) => <button key={id} className={id === view ? 'selected' : ''} aria-current={id === view ? 'page' : undefined} onClick={() => go(id as View)}><Icon name={id} />{label}</button>)}</nav><p className="private"><Icon name="lock" size={15} /> Private dashboard</p></aside><main className="workspace">{error && <p className="error" role="alert">{error} <button className="secondary" onClick={retry}>Try again</button></p>}{view === 'overview' ? <Overview dashboard={dashboard} go={go} onManualSave={retry} /> : view === 'activity' ? <Activity dashboard={dashboard} /> : <Settings dashboard={dashboard} onSignOut={locked} />}</main></div>;
+  return <div className="shell"><aside><Brand /><nav aria-label="Main navigation">{Object.entries(viewNames).map(([id, label]) => <button key={id} className={id === view ? 'selected' : ''} aria-current={id === view ? 'page' : undefined} onClick={() => go(id as View)}><Icon name={id} />{label}</button>)}</nav><p className="private"><Icon name="lock" size={15} /> Private dashboard</p></aside><main className="workspace">{error && <p className="error" role="alert">{error} <button className="secondary" onClick={retry}>Try again</button></p>}{view === 'overview' ? <Overview dashboard={dashboard} go={go} onManualSave={retry} /> : view === 'activity' ? <Activity dashboard={dashboard} /> : <Settings dashboard={dashboard} onSignOut={locked} refresh={retry} />}</main></div>;
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
