@@ -35,6 +35,8 @@ try {
  await page.getByLabel('Setup code').fill(code);
  await page.getByRole('button',{name:'Create passkey'}).click();
  await page.getByRole('heading',{name:'Usage overview'}).waitFor({timeout:15000});
+ await page.getByRole('heading',{name:'Heating is 25% below average'}).waitFor();
+ assert.equal(await page.locator('.heat-month').count(),6);
  await page.getByText('25% lower vs building').waitFor();
  assert.match(await page.locator('.benchmark').first().innerText(), /October 2026 · weather-adjusted/);
  assert.match(await page.locator('.glance').first().innerText(), /October 2026/);

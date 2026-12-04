@@ -1,3 +1,4 @@
+import { UsageBrief } from "./UsageBrief";
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
@@ -332,7 +333,7 @@ function Overview({ dashboard, go, onManualSave }: { dashboard: Dashboard; go: (
   const usage = readings.filter((r) => r.role === 'usage');
   const latest = usage[0]?.period;
   const cards = [{ metric: 'heat', label: 'Heating', icon: 'heat' }, { metric: 'hotWater', label: 'Hot water', icon: 'water' }, { metric: 'coldWater', label: 'Cold water', icon: 'water' }] as const;
-  return <><header className="page-heading"><div>{dashboard.scopes.length > 1 ? <select aria-label="Home" value={scope?.id} onChange={(event) => setScope(event.target.value)}>{dashboard.scopes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select> : <p className="section-label">{scope?.label ?? 'Your home'}</p>}<h1>Usage overview</h1><p>{latest ? `Latest published month · ${fmtMonth(latest)}` : 'Heat and water from your BRUNATA account'}</p></div><SyncBadge sync={dashboard.sync} /></header><nav className="jump-links" aria-label="Dashboard sections"><a href="#history-title">Usage history ↓</a><a href="#detail-title">Monthly detail ↓</a><a href="#manual-water-title">Enter water readings ↓</a><a href="#electricity-title">Electricity ↓</a></nav><div className="metrics">{cards.map(({ metric, label, icon }) => {
+  return <><header className="page-heading"><div>{dashboard.scopes.length > 1 ? <select aria-label="Home" value={scope?.id} onChange={(event) => setScope(event.target.value)}>{dashboard.scopes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select> : <p className="section-label">{scope?.label ?? 'Your home'}</p>}<h1>Usage overview</h1><p>{latest ? `Latest published month · ${fmtMonth(latest)}` : 'Heat and water from your BRUNATA account'}</p></div><SyncBadge sync={dashboard.sync} /></header><UsageBrief dashboard={dashboard} readings={readings} period={latest} /><nav className="jump-links" aria-label="Dashboard sections"><a href="#history-title">Usage history ↓</a><a href="#detail-title">Monthly detail ↓</a><a href="#manual-water-title">Enter water readings ↓</a><a href="#electricity-title">Electricity ↓</a></nav><div className="metrics">{cards.map(({ metric, label, icon }) => {
     const values = usage.filter((r) => r.metric === metric);
     const row = values[0];
     const previous = row && values.find((r) => r.period === offsetMonth(row.period, -12) && seriesIdentity(r) === seriesIdentity(row));
