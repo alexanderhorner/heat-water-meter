@@ -8,7 +8,7 @@ import { existsSync, statfsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { z } from 'zod';
 import { authRoutes } from './auth.ts';
-import { allReadings, electricityReadings, eonReadings, getSetting, manualWaterReadings, openDatabase, transaction } from './db.ts';
+import { allReadings, electricityReadings, eonReadings, getSetting, manualWaterReadings, openDatabase, setSetting, transaction } from './db.ts';
 import { pushKeys, subscriptionSchema } from './push.ts';
 import { dataDir, databasePath } from './settings.ts';
 import { startWorker, syncState } from './sync.ts';
@@ -44,6 +44,28 @@ const privateRoute = { preHandler: owner };
 const eon = startEon(db, dataDir);
 const eonAction = { ...privateRoute, config: { rateLimit: { max: 4, timeWindow: '1 minute' } } };
 app.get('/api/eon', privateRoute, async () => eon.status());
+const eonLoginSetting = 'eon_encrypted_login';
+const encryptedEonLogin = z.strictObject({
+  credentialId: z.base64url().min(1).max(2048),
+  iv: z.base64url().length(16),
+  ciphertext: z.base64url().min(22).max(8192),
+});
+const forgetEonLogin = () => db.prepare('DELETE FROM settings WHERE key=?').run(eonLoginSetting);
+app.get('/api/eon/login', privateRoute, async () => ({
+  login: JSON.parse(getSetting(db, eonLoginSetting) ?? 'null'),
+}));
+app.put('/api/eon/login', eonAction, async (request, reply) => {
+  const login = encryptedEonLogin.safeParse(request.body);
+  if (!login.success || !db.prepare('SELECT 1 FROM credentials WHERE id=?').get(login.data.credentialId)) {
+    return reply.code(400).send({ error: 'Use an enrolled passkey to save an encrypted E.ON login.' });
+  }
+  setSetting(db, eonLoginSetting, JSON.stringify(login.data));
+  return { ok: true };
+});
+app.delete('/api/eon/login', eonAction, async () => {
+  forgetEonLogin();
+  return { ok: true };
+});
 const eonCredentials = z.object({ email: z.email().max(254), password: z.string().min(1).max(512) });
 app.post('/api/eon/connect', eonAction, async (request, reply) => {
   const credential = eonCredentials.safeParse(request.body);
@@ -81,6 +103,7 @@ app.post('/api/eon/cancel', eonAction, async () => {
 });
 app.delete('/api/eon', eonAction, async () => {
   await eon.disconnect();
+  forgetEonLogin();
   return eon.status();
 });
 app.get('/api/health', async (_request, reply) => {

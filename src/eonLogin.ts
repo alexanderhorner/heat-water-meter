@@ -7,7 +7,7 @@ export type SavedEonLogin = { credentialId: string; iv: string; ciphertext: stri
 const storageKey = 'heat-water-meter:eon-login:v1';
 const purpose = new TextEncoder().encode(storageKey);
 
-export function readEonLogin(): SavedEonLogin | undefined {
+export function readLegacyEonLogin(): SavedEonLogin | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
     if (value && [value.credentialId, value.iv, value.ciphertext].every(
@@ -16,9 +16,8 @@ export function readEonLogin(): SavedEonLogin | undefined {
   } catch { /* storage may be unavailable */ }
 }
 
-export function storeEonLogin(login?: SavedEonLogin) {
-  if (login) localStorage.setItem(storageKey, JSON.stringify(login));
-  else localStorage.removeItem(storageKey);
+export function forgetLegacyEonLogin() {
+  try { localStorage.removeItem(storageKey); } catch { /* storage may be unavailable */ }
 }
 
 export async function eonPasskey(

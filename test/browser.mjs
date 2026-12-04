@@ -19,6 +19,7 @@ try {
  }
  assert.equal((await fetch(base + '/api/health')).status, 200);
  assert.equal((await fetch(base+'/api/dashboard')).status,401);
+ assert.equal((await fetch(base+'/api/eon/login')).status,401);
  assert.equal((await fetch(base+'/api/manual-water-readings',{method:'POST',headers:{origin:base,'content-type':'application/json'},body:'{"hotWater":1}'})).status,401);
  assert.equal((await fetch(base+'/api/electricity-readings',{method:'POST',headers:{origin:base,'content-type':'application/json'},body:'{"kwh":1}'})).status,401);
  assert.equal((await fetch(base+'/api/passkeys/register/options',{method:'POST',headers:{origin:'https://elsewhere.invalid'}})).status,403);
@@ -113,18 +114,33 @@ try {
  await page.getByLabel('E.ON password').fill(credentials.password);
  await page.getByRole('button',{name:'Sign in',exact:true}).click();
  await page.getByLabel('Email verification code').fill('123456');
- const savedEonLogin = () => page.evaluate(() => localStorage.getItem('heat-water-meter:eon-login:v1'));
+ const savedEonLogin = async () => {
+   const response = await page.request.get(base + '/api/eon/login');
+   assert.equal(response.status(), 200);
+   return (await response.json()).login;
+ };
  assert.equal(await savedEonLogin(), null);
  await page.getByRole('button',{name:'Verify and import'}).click();
  await page.getByRole('button',{name:'Use saved E.ON login'}).waitFor();
  const encryptedLogin = await savedEonLogin();
- assert.ok(JSON.parse(encryptedLogin).ciphertext);
- assert.ok(!encryptedLogin.includes(credentials.email) && !encryptedLogin.includes(credentials.password));
+ assert.ok(encryptedLogin.ciphertext);
+ assert.ok(!JSON.stringify(encryptedLogin).includes(credentials.email));
+ assert.ok(!JSON.stringify(encryptedLogin).includes(credentials.password));
+ assert.equal(await page.evaluate(() => localStorage.getItem('heat-water-meter:eon-login:v1')), null);
+
+ // Authenticate in a fresh dashboard session with no browser storage and the same passkey.
+ await page.getByRole('button',{name:'Sign out'}).click();
+ await page.getByRole('heading',{name:'Unlock your dashboard'}).waitFor();
+ await page.evaluate(() => localStorage.clear());
+ await page.context().clearCookies();
  await page.reload();
+ await page.getByRole('button',{name:'Sign in with passkey'}).click();
+ await page.getByRole('link',{name:'Settings',exact:true}).click();
  await page.getByRole('button',{name:'Use saved E.ON login'}).click();
  await page.getByLabel('Email verification code').fill('123456');
  await page.getByRole('button',{name:'Verify and import'}).click();
  await page.getByRole('button',{name:'Forget saved login'}).click();
+ await page.getByRole('button',{name:'Forget saved login'}).waitFor({ state:'detached' });
  assert.equal(await savedEonLogin(), null);
  assert.equal(connectRequests, 2);
  const exported=await page.request.get(base+'/api/export'); assert.equal(exported.status(),200);
