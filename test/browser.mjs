@@ -68,12 +68,14 @@ try {
  assert.equal((await page.request.post(base+'/api/manual-water-readings',{headers:{origin:base},data:{hotWater:-1}})).status(),400);
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
  const eonMeterUrl = 'https://www.eon.de/de/meineonda/mein-zaehlerstand.html';
- assert.equal(await page.getByRole('link',{name:'Enter Zählerstand on E.ON'}).getAttribute('href'),eonMeterUrl);
- await page.getByLabel('Electricity meter (kWh)').fill('1234.567');
- await page.getByRole('button',{name:'Save electricity reading'}).click();
- const electricity = page.getByRole('table',{name:'Recent electricity meter readings'});
- await electricity.getByRole('cell',{name:'1,234.567',exact:true}).waitFor();
+ const eonMeterLink = page.getByRole('link',{name:'Enter Zählerstand on E.ON'});
+ assert.equal(await eonMeterLink.getAttribute('href'),eonMeterUrl);
+ assert.equal(await eonMeterLink.getAttribute('target'),'_blank');
+ assert.equal(await page.getByLabel('Electricity meter (kWh)').count(),0);
+ assert.equal(await page.getByRole('button',{name:'Save electricity reading'}).count(),0);
+ assert.equal((await page.request.post(base+'/api/electricity-readings',{headers:{origin:base},data:{kwh:1234.567}})).status(),201);
  await page.reload();
+ const electricity = page.getByRole('table',{name:'Recent electricity meter readings'});
  await electricity.getByRole('cell',{name:'1,234.567',exact:true}).waitFor();
  assert.equal((await page.request.post(base+'/api/electricity-readings',{headers:{origin:base},data:{kwh:-1}})).status(),400);
  await page.getByRole('button',{name:'Settings'}).click();
@@ -91,6 +93,12 @@ try {
  await page.getByRole('button',{name:'Sign in with passkey'}).click();
  await page.getByRole('heading',{name:'Settings'}).waitFor();
  assert.equal(await page.evaluate(async()=>!!await navigator.serviceWorker.getRegistration()),true);
+ await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+ await page.reload();
+ await page.getByRole('heading',{name:'Settings'}).waitFor();
+ assert.equal(await eonMeterLink.getAttribute('href'),`x-safari-${eonMeterUrl}`);
+ assert.equal(await eonMeterLink.getAttribute('target'),null);
+ assert.equal(await page.getByRole('link',{name:'Open Mein E.ON'}).getAttribute('href'),'x-safari-https://www.eon.de/de/mein-eon.html');
  assert.deepEqual(errors,[]);
  console.log('Verified passkeys, data protection, chart filters, manual water entry and persistence, archive download and service worker.');
 } finally {

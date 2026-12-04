@@ -228,6 +228,13 @@ const eonMeterUrl = 'https://www.eon.de/de/meineonda/mein-zaehlerstand.html';
 const eonLoginUrl = 'https://www.eon.de/de/mein-eon.html';
 const eonDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' });
 
+function EonLink({ url, children }: { url: string; children: string }) {
+  // iOS Home Screen apps normally open HTTPS links in Safari View Controller.
+  const iosHomeScreen = (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return <a className="secondary button" href={iosHomeScreen ? `x-safari-${url}` : url}
+    target={iosHomeScreen ? undefined : '_blank'} rel="external noopener noreferrer">{children}</a>;
+}
+
 function EonConnection({ refresh }: { refresh: () => void }) {
   const [status, setStatus] = useState<EonStatus>();
   const [connecting, setConnecting] = useState(false);
@@ -295,33 +302,13 @@ function EonConnection({ refresh }: { refresh: () => void }) {
         <button className="secondary" disabled={busy} onClick={() => void action('eon/sync')}>Refresh readings</button>
         <button className="secondary" disabled={busy} onClick={() => void action('eon', 'DELETE')}>Disconnect</button>
       </>}
-      <a className="secondary button" href={eonLoginUrl} target="_blank" rel="noopener noreferrer">Open Mein E.ON</a>
-      <a className="secondary button" href={eonMeterUrl} target="_blank" rel="noopener noreferrer">Enter Zählerstand on E.ON</a>
+      <EonLink url={eonLoginUrl}>Open Mein E.ON</EonLink>
+      <EonLink url={eonMeterUrl}>Enter Zählerstand on E.ON</EonLink>
     </div>
   </section>;
 }
 
-function ElectricityReadings({ readings, imported, onSave }: { readings: Dashboard['electricityReadings']; imported: Dashboard['eonReadings']; onSave: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<{ text: string; error: boolean }>();
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const value = new FormData(form).get('kwh');
-    setBusy(true);
-    setFeedback(undefined);
-    try {
-      await api('electricity-readings', 'POST', { kwh: typeof value === 'string' && value.trim() ? Number(value) : null });
-      form.reset();
-      setFeedback({ text: 'Electricity reading saved.', error: false });
-      onSave();
-    } catch (error) {
-      setFeedback({ text: message(error), error: true });
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function ElectricityReadings({ readings, imported }: { readings: Dashboard['electricityReadings']; imported: Dashboard['eonReadings'] }) {
   return <section className="panel manual-water" aria-labelledby="electricity-title">
     <h2 id="electricity-title">Electricity meter readings</h2>
     {imported.length > 0 && <div className="table-scroll"><table aria-label="Readings imported from E.ON">
@@ -330,13 +317,7 @@ function ElectricityReadings({ readings, imported, onSave }: { readings: Dashboa
         <td><time dateTime={row.date}>{eonDate.format(new Date(row.date))}</time></td><td>{meterAmount.format(row.kwh)}</td><td>{row.reason}</td>
       </tr>)}</tbody>
     </table></div>}
-    <p>Save the cumulative kWh shown on your meter. Submit it separately in Mein E.ON.</p>
-    <form onSubmit={save}>
-      <label>Electricity meter (kWh)<input name="kwh" type="number" inputMode="decimal" min="0" step="any" required disabled={busy} /></label>
-      <button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save electricity reading'}</button>
-      <a className="secondary button" href={eonMeterUrl} target="_blank" rel="noopener noreferrer">Enter Zählerstand on E.ON</a>
-    </form>
-    {feedback && <p className={feedback.error ? 'error' : undefined} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+    <div className="actions"><EonLink url={eonMeterUrl}>Enter Zählerstand on E.ON</EonLink></div>
     {readings.length > 0 && <div className="table-scroll"><table aria-label="Recent electricity meter readings">
       <thead><tr><th scope="col">Recorded</th><th scope="col">Meter total (kWh)</th></tr></thead>
       <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td><td>{meterAmount.format(row.kwh)}</td></tr>)}</tbody>
@@ -372,7 +353,7 @@ function Overview({ dashboard, go, onManualSave }: { dashboard: Dashboard; go: (
         })}
       </div> : <p className="benchmark metric-note">Building comparison unavailable for this month</p>}
     </section>;
-  })}</div><Chart key={scope?.id} data={readings} /><ReadingExplorer data={readings} /><ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onManualSave} /><ElectricityReadings readings={dashboard.electricityReadings} imported={dashboard.eonReadings} onSave={onManualSave} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
+  })}</div><Chart key={scope?.id} data={readings} /><ReadingExplorer data={readings} /><ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onManualSave} /><ElectricityReadings readings={dashboard.electricityReadings} imported={dashboard.eonReadings} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
 }
 
 function Activity({ dashboard }: { dashboard: Dashboard }) {
