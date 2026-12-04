@@ -224,6 +224,46 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
   </section>;
 }
 
+const eonMeterUrl = 'https://www.eon.de/de/meineonda/mein-zaehlerstand.html';
+const eonLoginUrl = 'https://www.eon.de/de/mein-eon.html';
+
+function ElectricityReadings({ readings, onSave }: { readings: Dashboard['electricityReadings']; onSave: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; error: boolean }>();
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const value = new FormData(form).get('kwh');
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      await api('electricity-readings', 'POST', { kwh: typeof value === 'string' && value.trim() ? Number(value) : null });
+      form.reset();
+      setFeedback({ text: 'Electricity reading saved.', error: false });
+      onSave();
+    } catch (error) {
+      setFeedback({ text: message(error), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="panel manual-water" aria-labelledby="electricity-title">
+    <h2 id="electricity-title">Electricity meter readings</h2>
+    <p>Save the cumulative kWh shown on your meter. Submit it separately in Mein E.ON.</p>
+    <form onSubmit={save}>
+      <label>Electricity meter (kWh)<input name="kwh" type="number" inputMode="decimal" min="0" step="any" required disabled={busy} /></label>
+      <button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save electricity reading'}</button>
+      <a className="secondary button" href={eonMeterUrl} target="_blank" rel="noopener noreferrer">Enter Zählerstand on E.ON</a>
+    </form>
+    {feedback && <p className={feedback.error ? 'error' : undefined} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+    {readings.length > 0 && <div className="table-scroll"><table aria-label="Recent electricity meter readings">
+      <thead><tr><th scope="col">Recorded</th><th scope="col">Meter total (kWh)</th></tr></thead>
+      <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td><td>{meterAmount.format(row.kwh)}</td></tr>)}</tbody>
+    </table></div>}
+  </section>;
+}
+
 function Overview({ dashboard, go, onManualSave }: { dashboard: Dashboard; go: (view: View) => void; onManualSave: () => void }) {
   const [selectedScope, setScope] = useState('');
   const scope = dashboard.scopes.find((item) => item.id === selectedScope) ?? dashboard.scopes[0];
@@ -231,7 +271,7 @@ function Overview({ dashboard, go, onManualSave }: { dashboard: Dashboard; go: (
   const usage = readings.filter((r) => r.role === 'usage');
   const latest = usage[0]?.period;
   const cards = [{ metric: 'heat', label: 'Heating', icon: 'heat' }, { metric: 'hotWater', label: 'Hot water', icon: 'water' }, { metric: 'coldWater', label: 'Cold water', icon: 'water' }] as const;
-  return <><header className="page-heading"><div>{dashboard.scopes.length > 1 ? <select aria-label="Home" value={scope?.id} onChange={(event) => setScope(event.target.value)}>{dashboard.scopes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select> : <p className="section-label">{scope?.label ?? 'Your home'}</p>}<h1>Usage overview</h1><p>{latest ? `Latest published month · ${fmtMonth(latest)}` : 'Heat and water from your BRUNATA account'}</p></div><SyncBadge sync={dashboard.sync} /></header><nav className="jump-links" aria-label="Dashboard sections"><a href="#history-title">Usage history ↓</a><a href="#detail-title">Monthly detail ↓</a><a href="#manual-water-title">Enter meter readings ↓</a></nav><div className="metrics">{cards.map(({ metric, label, icon }) => {
+  return <><header className="page-heading"><div>{dashboard.scopes.length > 1 ? <select aria-label="Home" value={scope?.id} onChange={(event) => setScope(event.target.value)}>{dashboard.scopes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select> : <p className="section-label">{scope?.label ?? 'Your home'}</p>}<h1>Usage overview</h1><p>{latest ? `Latest published month · ${fmtMonth(latest)}` : 'Heat and water from your BRUNATA account'}</p></div><SyncBadge sync={dashboard.sync} /></header><nav className="jump-links" aria-label="Dashboard sections"><a href="#history-title">Usage history ↓</a><a href="#detail-title">Monthly detail ↓</a><a href="#manual-water-title">Enter water readings ↓</a><a href="#electricity-title">Electricity ↓</a></nav><div className="metrics">{cards.map(({ metric, label, icon }) => {
     const values = usage.filter((r) => r.metric === metric);
     const row = values[0];
     const previous = row && values.find((r) => r.period === offsetMonth(row.period, -12) && seriesIdentity(r) === seriesIdentity(row));
@@ -252,7 +292,7 @@ function Overview({ dashboard, go, onManualSave }: { dashboard: Dashboard; go: (
         })}
       </div> : <p className="benchmark metric-note">Building comparison unavailable for this month</p>}
     </section>;
-  })}</div><Chart key={scope?.id} data={readings} /><ReadingExplorer data={readings} /><ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onManualSave} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
+  })}</div><Chart key={scope?.id} data={readings} /><ReadingExplorer data={readings} /><ManualWaterReadings readings={dashboard.manualWaterReadings} onSave={onManualSave} /><ElectricityReadings readings={dashboard.electricityReadings} onSave={onManualSave} /><section className="panel source"><span className="icon-tile aqua"><Icon name="clock" /></span><div><h2>BRUNATA source</h2><p>{dashboard.sync.issue ?? `Last successful check · ${when(dashboard.sync.lastSuccess)}`}</p></div><button className="secondary" onClick={() => go('settings')}>Sync details</button></section></>;
 }
 
 function Activity({ dashboard }: { dashboard: Dashboard }) {
@@ -285,6 +325,14 @@ function Settings({ dashboard, onSignOut }: { dashboard: Dashboard; onSignOut: (
   }
   return <><header className="page-heading"><div><h1>Settings</h1><p>Manage your source connection, alerts and passkeys.</p></div></header><div className="settings-grid">
     <section className="panel settings-panel"><header className="section-header"><div><h2>Source connection</h2><p>BRUNATA-METRONA Köln</p></div><SyncBadge sync={dashboard.sync} /></header><dl><div><dt>Last successful check</dt><dd>{when(dashboard.sync.lastSuccess)}</dd></div><div><dt>Last attempt</dt><dd>{when(dashboard.sync.lastAttempt)}</dd></div><div><dt>Next check</dt><dd>{when(dashboard.sync.nextAttempt)}</dd></div><div><dt>Chart snapshots kept</dt><dd>{dashboard.sync.snapshots}</dd></div></dl>{dashboard.sync.issue && <p className="error">{dashboard.sync.issue}</p>}<a className="secondary button" href="/api/export">Download archive</a></section>
+    <section className="panel settings-panel">
+      <h2>Mein E.ON</h2>
+      <p>Sign in on E.ON with your email, password and email verification code.</p>
+      <div className="actions">
+        <a className="secondary button" href={eonLoginUrl} target="_blank" rel="noopener noreferrer">Sign in to Mein E.ON</a>
+        <a className="secondary button" href={eonMeterUrl} target="_blank" rel="noopener noreferrer">Enter Zählerstand on E.ON</a>
+      </div>
+    </section>
     <section className="panel settings-panel"><span className="icon-tile aqua"><Icon name="bell" /></span><h2>Notifications</h2><p>Get weekly recaps, monthly usage reports, and alerts for unusual usage or a sync problem.</p><div className="actions"><button className="secondary" disabled={!supportsPush || busy} onClick={() => void action(togglePush)}>{sub ? 'Turn off on this device' : 'Enable on this device'}</button>{sub && <button className="secondary" disabled={busy} onClick={() => void action(async () => { await api('push/test', 'POST', { endpoint: sub.endpoint }); setFeedback('A test notification is queued.'); })}>Send test</button>}</div>{!supportsPush && <p className="muted">On iPhone or iPad, add the app to your Home Screen and open it there to enable push.</p>}</section>
     <section className="panel settings-panel"><span className="icon-tile aqua"><Icon name="lock" /></span><h2>Passkeys</h2><p>Add a second passkey so you retain access if you lose a device.</p><div className="actions"><button className="secondary" disabled={busy} onClick={() => void action(async () => { await addPasskey(); setFeedback('Passkey added.'); })}>Add passkey</button><button className="secondary" disabled={busy} onClick={() => void action(async () => { await api('sign-out', 'POST'); onSignOut(); })}>Sign out</button></div></section>
     {feedback && <p role="status" className="feedback">{feedback}</p>}

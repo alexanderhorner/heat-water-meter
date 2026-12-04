@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import type { ManualWaterReading, Notice, Reading } from '../src/model.ts';
+import type { ElectricityReading, ManualWaterReading, Notice, Reading } from '../src/model.ts';
 
 export function openDatabase(path: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { mode: 0o700, recursive: true });
@@ -22,6 +22,11 @@ export function openDatabase(path: string) {
       PRIMARY KEY (scope, series, period, unit)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS reading_period ON readings (period DESC);
+    CREATE TABLE IF NOT EXISTS electricity_readings (
+      id INTEGER PRIMARY KEY,
+      recorded_at INTEGER NOT NULL,
+      kwh REAL NOT NULL CHECK (kwh >= 0)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS manual_water_readings (
       id INTEGER PRIMARY KEY,
       recorded_at INTEGER NOT NULL,
@@ -99,4 +104,8 @@ export function addNotice(db: DB, notice: Notice) {
   const { id, createdAt, kind, title, body } = notice;
   const inserted = db.prepare('INSERT OR IGNORE INTO notices VALUES(?,?,?,?,?)').run(id, createdAt, kind, title, body).changes;
   if (inserted) db.prepare('INSERT INTO deliveries (notice,endpoint,next_attempt) SELECT ?, endpoint, ? FROM subscriptions').run(id, createdAt);
+}
+
+export function electricityReadings(db: DB, limit = -1): ElectricityReading[] {
+  return db.prepare('SELECT id, recorded_at AS recordedAt, kwh FROM electricity_readings ORDER BY id DESC LIMIT ?').all(limit) as unknown as ElectricityReading[];
 }

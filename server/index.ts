@@ -8,7 +8,7 @@ import { existsSync, statfsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { z } from 'zod';
 import { authRoutes } from './auth.ts';
-import { allReadings, getSetting, manualWaterReadings, openDatabase, transaction } from './db.ts';
+import { allReadings, electricityReadings, getSetting, manualWaterReadings, openDatabase, transaction } from './db.ts';
 import { pushKeys, subscriptionSchema } from './push.ts';
 import { dataDir, databasePath } from './settings.ts';
 import { startWorker, syncState } from './sync.ts';
@@ -52,6 +52,7 @@ app.get('/api/dashboard', privateRoute, async (): Promise<Dashboard> => {
   const published = new Set(readings.filter((r) => r.role !== 'estimate').map(key));
   return {
     readings: readings.filter((r) => r.role !== 'estimate' || !published.has(key(r))),
+    electricityReadings: electricityReadings(db, 10),
     manualWaterReadings: manualWaterReadings(db, 10),
     notices: db.prepare('SELECT id,created_at AS createdAt,kind,title,body FROM notices ORDER BY created_at DESC LIMIT 60').all() as unknown as Notice[],
     scopes: db.prepare('SELECT id,label FROM scopes ORDER BY label').all() as Dashboard['scopes'],
@@ -70,9 +71,17 @@ app.post('/api/manual-water-readings', privateRoute, async (request, reply) => {
   db.prepare('INSERT INTO manual_water_readings (recorded_at, hot_water, cold_water) VALUES (?, ?, ?)').run(Date.now(), hotWater ?? null, coldWater ?? null);
   return reply.code(201).send({ ok: true });
 });
+const electricitySchema = z.object({ kwh: z.number().nonnegative() });
+app.post('/api/electricity-readings', privateRoute, async (request, reply) => {
+  const reading = electricitySchema.safeParse(request.body);
+  if (!reading.success) return reply.code(400).send({ error: 'Enter a valid, non-negative electricity meter reading.' });
+  db.prepare('INSERT INTO electricity_readings (recorded_at, kwh) VALUES (?, ?)').run(Date.now(), reading.data.kwh);
+  return reply.code(201).send({ ok: true });
+});
+
 app.get('/api/export', privateRoute, async (_request, reply) => {
   const snapshots = db.prepare('SELECT source,first_seen AS firstSeen,last_seen AS lastSeen,content FROM snapshots ORDER BY id').all().map((row) => ({ source: row.source, firstSeen: row.firstSeen, lastSeen: row.lastSeen, chart: gunzipSync(row.content as Uint8Array).toString('utf8') }));
-  return reply.header('Content-Disposition', 'attachment; filename="heat-water-archive.json"').send({ readings: allReadings(db), manualWaterReadings: manualWaterReadings(db), snapshots });
+  return reply.header('Content-Disposition', 'attachment; filename="heat-water-archive.json"').send({ readings: allReadings(db), manualWaterReadings: manualWaterReadings(db), electricityReadings: electricityReadings(db), snapshots });
 });
 app.post('/api/push', privateRoute, async (request, reply) => {
   const parsed = subscriptionSchema.safeParse(request.body);

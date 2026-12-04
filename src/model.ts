@@ -26,7 +26,14 @@ export interface ManualWaterReading {
   coldWater: number | null;
 }
 
+export interface ElectricityReading {
+  id: number;
+  recordedAt: number;
+  kwh: number;
+}
+
 export interface Dashboard {
+  electricityReadings: ElectricityReading[];
   readings: Reading[];
   manualWaterReadings: ManualWaterReading[];
   notices: Notice[];
