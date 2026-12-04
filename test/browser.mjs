@@ -36,9 +36,9 @@ try {
  await page.getByLabel('Setup code').fill(code);
  await page.getByRole('button',{name:'Create passkey'}).click();
  await page.getByRole('heading',{name:'Usage overview'}).waitFor({timeout:15000});
- await page.getByRole('heading',{name:'Heating is 25% below average'}).waitFor();
- assert.equal(await page.locator('.heat-month').count(),6);
- await page.getByRole('link',{name:'See building comparison'}).click();
+ await page.getByText('Estimated cost · partial coverage').waitFor();
+ await page.getByRole('link',{name:'Trends',exact:true}).click();
+ await page.getByRole('link',{name:'Building comparison',exact:true}).click();
  await page.getByText('25% lower vs building').waitFor();
  assert.match(await page.locator('.benchmark').first().innerText(), /October 2026 · weather-adjusted/);
  assert.match(await page.locator('.glance').first().innerText(), /October 2026/);
@@ -172,10 +172,11 @@ try {
  });
  await page.goto(base+'/#overview');
  await page.reload();
- await page.locator('.hotWater .brief-number').getByText('2.25', {exact:false}).waitFor();
- assert.match(await page.locator('.coldWater .brief-number').innerText(),/6 m³/);
- assert.match(await page.locator('.brief-panel').filter({has:page.getByRole('heading',{name:'Electricity',exact:true})}).innerText(),/50 kWh[\s\S]*5 kWh\/day/);
- await page.getByRole('link',{name:'Electricity history'}).click();
+ await page.getByLabel('Billing month').selectOption('2026-10');
+ await page.getByText('Estimated cost · partial coverage').waitFor();
+ assert.match(await page.locator('.utility').filter({has:page.getByRole('heading',{name:'Electricity',exact:true})}).innerText(),/Full month pending/);
+ await page.getByRole('link',{name:'Trends',exact:true}).click();
+ await page.getByRole('link',{name:'Electricity',exact:true}).click();
  await page.getByRole('table',{name:'Consumption between meter readings'}).getByRole('cell',{name:'50',exact:true}).waitFor();
  await page.getByRole('link',{name:'Reports',exact:true}).click();
  await page.getByRole('link',{name:'Alerts',exact:true}).click();

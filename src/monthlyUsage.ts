@@ -1,0 +1,88 @@
+import { buildingPair, offsetMonth } from './insights.ts';
+import { electricityCost, reference } from './pricing.ts';
+import type { Dashboard, Reading } from './model.ts';
+
+const berlin = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'});
+const volume = /^m[³3]$|^m\^3$/i;
+export const utilities = ['Heating','Hot water','Cold water','Electricity'] as const;
+
+export function meterMonth(points: {day:string; value:number}[], month:string) {
+  const values = new Map<string,number>();
+  for (const point of points) {
+    const old = values.get(point.day);
+    values.set(point.day,old===undefined || old===point.value ? point.value : NaN);
+  }
+  const start = Date.parse(month+'-01');
+  const end = Date.parse(offsetMonth(month,1)+'-01');
+  let covered = 0;
+  let amount = 0;
+  const ordered = [...values].sort(([a],[b])=>a.localeCompare(b));
+  for (let i=1;i<ordered.length;i++) {
+    const [before, left] = ordered[i-1];
+    const [after, right] = ordered[i];
+    const a=Date.parse(before), b=Date.parse(after);
+    const overlap=Math.min(b,end)-Math.max(a,start);
+    if (overlap<=0) continue;
+    if (!Number.isFinite(right-left) || right<left) return;
+    covered+=overlap;
+    amount+=(right-left)*overlap/(b-a);
+  }
+  if (covered===end-start) return amount;
+}
+
+function median(values:number[]) {
+  const sorted=[...values].sort((a,b)=>a-b);
+  const mid=Math.floor(sorted.length/2);
+  return sorted.length%2 ? sorted[mid] : (sorted[mid-1]+sorted[mid])/2;
+}
+
+export function monthlyUsage(dashboard:Dashboard, readings:Reading[], month:string) {
+  const prices=dashboard.prices ?? {};
+  const heatRate=prices.heat?.perKwh ?? reference.heat;
+  const waterRate=prices.water?.perM3 ?? reference.water;
+  const meters=new Set(dashboard.eonReadings.map(row=>row.meter));
+  const power=meters.size===1 ? dashboard.eonReadings.map(row=>({day:row.date,value:row.kwh})) :
+    meters.size===0 ? dashboard.electricityReadings.map(row=>({day:berlin.format(row.recordedAt),value:row.kwh})) : [];
+  const usage=readings.filter(row=>row.role==='usage');
+  const published=(metric:Reading['metric'],unit:RegExp,period:string)=>usage.find(row=>row.metric===metric && unit.test(row.unit.trim()) && row.period===period)?.value;
+  const water=(metric:'hotWater'|'coldWater',period:string)=> published(metric,volume,period) ?? meterMonth(
+    dashboard.manualWaterReadings.flatMap(row=>row[metric]===null?[]:[{day:berlin.format(row.recordedAt),value:row[metric]}]),period);
+  const kwh=(metric:'heat'|'hotWater',period:string)=>published(metric,/^kwh$/i,period);
+  const heat=(period:string)=>kwh('heat',period);
+  const electricity=(period:string)=>meterMonth(power,period);
+  const days=(period:string)=>(Date.parse(offsetMonth(period,1)+'-01')-Date.parse(period+'-01'))/86400000;
+  const recent=(get:(period:string)=>number|undefined,period:string)=>{
+    const history=Array.from({length:6},(_,i)=>offsetMonth(period,-i-1)).flatMap(p=>{
+      const value=get(p);
+      return value===undefined?[]:[value/days(p)];
+    });
+    if (history.length>=3) return median(history)*days(period);
+  };
+  const expected=(metric:'heat'|'hotWater'|'coldWater',unit:RegExp,get:(period:string)=>number|undefined,period:string)=>{
+    const pair=buildingPair(readings,metric,period,true);
+    if (pair) {
+      if (!pair.weatherAdjusted && unit.test(pair.average.unit.trim())) return pair.average.value;
+      const actual=get(period);
+      if (metric==='heat' && actual!==undefined && pair.own.value>0) return actual*pair.average.value/pair.own.value;
+    }
+    return metric==='heat'?get(offsetMonth(period,-12)):recent(get,period);
+  };
+  const series=utilities.map((label,index)=>{
+    const points=Array.from({length:6},(_,i)=>{
+      const period=offsetMonth(month,i-5);
+      const electricityPrice=(value:number)=>electricityCost(prices,value,Date.parse(period+'-01'),Date.parse(offsetMonth(period,1)+'-01'));
+      const metric=index===1?'hotWater':'coldWater';
+      const waterValue=(p:string)=>water(metric,p);
+      const hotEnergy=index===1?kwh('hotWater',period):undefined;
+      const actual=index===0?heat(period):index===3?electricity(period):waterValue(period);
+      const compare=index===0?expected('heat',/^kwh$/i,heat,period):index===3?recent(electricity,period):expected(metric,volume,waterValue,period);
+      const hotRate=reference.hotWaterKwh*heatRate;
+      const price=(v:number)=>index===3?electricityPrice(v):v*(index===0?heatRate:waterRate+(index===1?hotRate:0));
+      const cost=actual===undefined ? (hotEnergy===undefined?undefined:hotEnergy*heatRate) :
+        index===1 && hotEnergy!==undefined ? actual*waterRate+hotEnergy*heatRate : price(actual);
+      return {period,actual,expected:compare,cost,expectedCost:compare===undefined?undefined:price(compare), hotEnergy};
+    });
+    return {label,unit:index===1||index===2?'m³':'kWh',points};
+  });
+  return series;
+}

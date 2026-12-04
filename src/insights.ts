@@ -5,9 +5,9 @@ export function offsetMonth(period: string, offset: number) {
 }
 
 // BRUNATA can publish or estimate each side of the monthly comparison independently.
-export function buildingPair(rows: Reading[], metric: Reading['metric'], period: string | undefined) {
+export function buildingPair(rows: Reading[], metric: Reading['metric'], period: string | undefined, publishedOnly = false) {
   if (!period) return;
-  const monthly = rows.filter((r) => r.metric === metric && r.period === period && r.role !== 'usage');
+  const monthly = rows.filter((r) => r.metric === metric && r.period === period && r.role !== 'usage' && (!publishedOnly || r.role !== 'estimate'));
   const modes = metric === 'heat' ? ['weather-building', 'building'] : ['building'];
   for (const mode of modes) {
     const series = metric + ':' + mode;

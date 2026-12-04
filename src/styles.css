@@ -139,3 +139,20 @@ table caption {text-align:left;font-weight:650;margin-top:8px}.brief-panel .tabl
 .eon-balance dl div { display:grid;grid-template-columns:1fr auto;gap:.3rem 1rem }
 .eon-balance progress { grid-column:1/-1;width:100%;accent-color:var(--aqua) }
 .eon-balance p { color:var(--muted);margin-top:.45rem }
+.cost-overview {display:grid;gap:16px}
+.cost-hero {background:#193e35;color:#f6faf3;border-radius:20px;padding:clamp(22px,5vw,52px);display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.cost-hero strong {display:block;font:normal clamp(3rem,8vw,6rem)/1 Georgia,serif;margin:10px 0 16px}
+.cost-signal {background:#ffffff20;border-radius:20px;padding:6px 12px;display:inline-block}
+.cost-hero label {display:grid;gap:6px;font-size:.8rem}
+.utility-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.utility {display:grid;gap:5px}.utility strong {font:normal clamp(1.7rem,3vw,2.7rem)/1.2 Georgia,serif}
+.utility span,.utility-history small {color:var(--muted);font-size:.8rem}
+.utility small {margin-top:5px}.utility .over {color:#963912}.utility .under{color:#356454}
+.usage-history-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}
+.usage-key {display:flex;gap:12px;font-size:.8rem}.usage-key span::before {content:'';display:inline-block;width:9px;height:9px;margin-right:5px;background:#35796c;border-radius:2px}.usage-key span+span::before {background:#a7b6ac}
+.utility-bars {display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:15px;text-align:center;font-size:.65rem}
+.utility-column {height:95px;display:flex;align-items:end;justify-content:center;gap:2px;border-bottom:1px solid var(--line);margin-bottom:5px}
+.utility-column i {width:40%;background:#35796c;border-radius:3px 3px 0 0}.utility-column i+i {background:#a7b6ac}
+@media(max-width:950px){.utility-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.cost-hero{flex-direction:column}.utility-history{padding:10px}.utility-bars{font-size:.58rem}}
+.cost-signal {margin-top:8px}.utility-bars > div:focus-visible {border-radius:3px}

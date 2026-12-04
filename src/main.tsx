@@ -1,7 +1,8 @@
+import { CostOverview } from './CostOverview';
 import { EonBalance } from './EonBalance';
 import { Pricing, PriceNotes, useReadingPrice } from './PriceNotes';
 import { electricityCost, money, pricedNotice } from './pricing';
-import { Power, UsageBrief } from "./UsageBrief";
+import { Power } from "./UsageBrief";
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
@@ -469,7 +470,6 @@ function Consumption({dashboard, route}: {dashboard:Dashboard;route:string}) {
   const [selected, setSelected] = useState('');
   const scope = dashboard.scopes.find(item => item.id === selected) ?? dashboard.scopes[0];
   const readings = dashboard.readings.filter(row => !scope || row.scope === scope.id);
-  const latest = readings.find(row => row.role === 'usage')?.period;
   const trends = route.split('/')[0] === 'trends';
   const sections: [string,string][] = [['trends','Heat & water'],['trends/electricity','Electricity'],['trends/compare','Building comparison'],['trends/monthly','Monthly detail']];
   const section = sections.find(([path])=>path===route)?.[0] ?? 'trends';
@@ -477,12 +477,11 @@ function Consumption({dashboard, route}: {dashboard:Dashboard;route:string}) {
     <select aria-label="Home" value={scope?.id} onChange={event=>setSelected(event.target.value)}>{dashboard.scopes.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select>
     : <p className="section-label">{scope?.label ?? 'Your home'}</p>}
     <h1>{trends?'Consumption trends':'Usage overview'}</h1>
-    <p>{trends?'Explore the published readings and estimates behind your overview.':latest?'Latest published month · '+fmtMonth(latest):'Waiting for published monthly usage.'}</p></div>
+    <p>{trends?'Explore the published readings and estimates behind your overview.':''}</p></div>
     <a href="#settings" className="sync-link" aria-label="View connection status"><SyncBadge sync={dashboard.sync}/></a></header>
     {trends ? <><Sections items={sections} active={section}/>{section==='trends' ? <Chart key={scope?.id} data={readings}/> :
-    section==='trends/electricity'? <Power dashboard={dashboard} detail/> : section==='trends/compare'? <Benchmarks readings={readings}/> : readings.length ? <ReadingExplorer data={readings}/> : <p className="empty">Monthly detail will appear after the first readings arrive.</p>}</> :
-    <><EonBalance dashboard={dashboard}/><UsageBrief dashboard={dashboard} readings={readings} period={latest}/>
-    <div className="quick-actions"><a className="primary button" href="#trends">Explore usage history →</a><a className="secondary button" href="#meters">Record water meters</a></div></>}</>;
+    section==='trends/electricity'? <><Power dashboard={dashboard} detail/><EonBalance dashboard={dashboard}/></> : section==='trends/compare'? <Benchmarks readings={readings}/> : readings.length ? <ReadingExplorer data={readings}/> : <p className="empty">Monthly detail will appear after the first readings arrive.</p>}</> :
+    <CostOverview key={scope?.id} dashboard={dashboard} readings={readings}/>}</>;
 }
 
 function Meters({dashboard,route,onSave}: {dashboard:Dashboard;route:string;onSave:()=>void}) {
