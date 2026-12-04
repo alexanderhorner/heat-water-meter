@@ -144,20 +144,22 @@ export function startEon(db: DB, dataDir: string) {
     }
     const { page } = session;
     if (new URL(page.url()).origin !== authOrigin) throw new Error('Unrecognized E.ON verification page.');
-    const field = page.locator('input[name=code]:visible');
-    let step = 'entering the code';
+    const field = page.locator('input:visible:not([type=checkbox])');
+    let step = 'checking the verification form';
     try {
+      if (await field.count() !== 1) throw new Error('Unexpected verification form');
+      step = 'entering the code';
       await field.fill(code);
-      const remember = page.locator('input[name=rememberBrowser]');
-      if (await remember.isVisible()) {
-        await remember.check({ timeout: 2_000 }).catch(() => {});
-      }
+      step = 'remembering the device';
+      const remember = page.locator('input[name=rememberBrowser]:visible').first();
+      await remember.check({ timeout: 1_000 }).catch(() => {});
       step = 'submitting the code';
       await field.press('Enter');
       step = 'reading the account';
       await collect(session);
     } catch (error) {
-      console.warn(`E.ON verification stopped while ${step}.`);
+      const kind = error instanceof Error ? error.name : 'Error';
+      console.warn(`E.ON verification stopped while ${step} (${kind}).`);
       throw error;
     } finally {
       if (new URL(page.url()).origin !== authOrigin || Date.now() >= session.expires) await closePending();
