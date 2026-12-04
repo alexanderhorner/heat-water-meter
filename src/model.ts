@@ -49,6 +49,7 @@ export interface EonStatus {
 }
 
 export interface Dashboard {
+  eonSchedule?: {through:string; meter:string; rows:{date:string; cents:number}[]};
   eonPayments?: {through:string; rows:{date:string; cents:number}[]};
   prices?: import('./pricing.ts').Prices;
   eonReadings: EonReading[];

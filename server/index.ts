@@ -130,6 +130,7 @@ app.get('/api/dashboard', privateRoute, async (): Promise<Dashboard> => {
   const published = new Set(readings.filter((r) => r.role !== 'estimate').map(key));
   return {
     prices: configuredPrices(),
+    eonSchedule: JSON.parse(getSetting(db, 'eon_schedule') ?? 'null') ?? undefined,
     eonPayments: JSON.parse(getSetting(db, 'eon_payments') ?? 'null') ?? undefined,
     readings: readings.filter((r) => r.role !== 'estimate' || !published.has(key(r))),
     electricityReadings: electricityReadings(db, 10),

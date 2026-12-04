@@ -44,6 +44,17 @@ export function postedPayments(table: string[][]) {
   return rows.length ? rows : undefined;
 }
 
+export function scheduledPayments(text: string) {
+  const rows = [...text.matchAll(/am (\d{2})\.(\d{2})\.(\d{4}) fällig\s+Betrag:\s*([\d.]+),([\d]{2})\s*€/gi)]
+    .map(([,day,month,year,euros,cents])=>({
+      date: year+'-'+month+'-'+day,
+      cents: Number(euros.replaceAll('.',''))*100+Number(cents),
+    }));
+  if (!rows.length || rows.some(row=>!Number.isSafeInteger(row.cents) ||
+      new Date(row.date).toISOString().slice(0,10)!==row.date)) throw new Error('Unrecognized E.ON installment schedule.');
+  return rows;
+}
+
 class SignInRequired extends Error {}
 
 type Session = { browser: Browser; context: BrowserContext; page: Page };
@@ -89,9 +100,25 @@ export function startEon(db: DB, dataDir: string) {
     }
   }
 
+  async function collectSchedule(page:Page, meter:string) {
+    const target = new URL('/de/meineonda/mein-abschlag.html',meterUrl);
+    const response = await page.goto(target.href,{waitUntil:'domcontentloaded'});
+    if (!response?.ok() || new URL(page.url()).origin!==target.origin) return;
+    await page.getByText(/^Aktueller Abschlag:/).first().waitFor();
+    const body = await page.locator('body').innerText();
+    const meters = [...body.matchAll(/Zählernummer:\s*([^\r\n]+)/gi)];
+    if (meters.length!==1 || digest(meters[0][1].trim())!==meter) return;
+    const rows = scheduledPayments(body);
+    const through = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'}).format(Date.now());
+    const previous = JSON.parse(getSetting(db,'eon_schedule')??'null') as {meter:string;rows:typeof rows}|null;
+    const retained = previous?.meter===meter ? previous.rows.filter(row=>row.date<=through) : [];
+    const byDate = new Map([...retained,...rows].map(row=>[row.date,row]));
+    setSetting(db,'eon_schedule',JSON.stringify({through,rows:[...byDate.values()],meter}));
+  }
+
   async function collectPayments(page:Page) {
     const link = page.getByRole('link',{name:/^(Zahlungsvorgänge|Zahlungshistorie|Meine Zahlungen)$/i});
-    if (await link.count()!==1) return;
+    if (await link.count()!==1) return false;
     const target = new URL(await link.getAttribute('href') ?? '',page.url());
     if (target.origin!==meterUrl.origin || target.pathname===meterUrl.pathname || !target.pathname.startsWith('/de/meineonda/')) return;
     const response = await page.goto(target.href,{waitUntil:'domcontentloaded'});
@@ -106,6 +133,7 @@ export function startEon(db: DB, dataDir: string) {
       const previous = JSON.parse(getSetting(db,'eon_payments')??'null') as {rows:typeof rows}|null;
       if (previous && previous.rows.some(old=>!rows.some(row=>row.date===old.date && row.cents===old.cents))) return;
       setSetting(db,'eon_payments',JSON.stringify({through,rows}));
+      return true;
     }
   }
 
@@ -125,7 +153,11 @@ export function startEon(db: DB, dataDir: string) {
     writeFileSync(file + '.new', JSON.stringify(state), { mode: 0o600 });
     renameSync(file + '.new', file);
     if (new Set(rows.map(row=>row.meter)).size===1) {
-      await collectPayments(page).catch(() => console.warn('E.ON payment history could not be refreshed.'));
+      try {
+        if (!await collectPayments(page)) await collectSchedule(page,rows[0].meter);
+      } catch {
+        console.warn('E.ON payment information could not be refreshed.');
+      }
     }
   }
 

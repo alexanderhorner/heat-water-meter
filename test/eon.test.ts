@@ -34,3 +34,10 @@ test('accepts explicit posted payments and ignores scheduled instalments', async
     ['02.12.2026', 'Abschlag fällig', '71,25 €'],
   ]), [{ date: '2026-11-02', cents: 7125 }]);
 });
+
+test('reads dated installments from the E.ON Abschlag page', async () => {
+  const { scheduledPayments } = await import('../server/eon.ts');
+  assert.deepEqual(scheduledPayments('Aktueller Abschlag: 60 €\nam 10.11.2026 fällig\nBetrag: 60,00 €'), [
+    {date:'2026-11-10', cents:6000},
+  ]);
+});
