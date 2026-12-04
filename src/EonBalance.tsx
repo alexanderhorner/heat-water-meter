@@ -16,7 +16,9 @@ export function EonBalance({dashboard}: {dashboard: Dashboard}) {
   const afterBonus = forecast && bonus !== undefined ? forecast.balance - Math.round(bonus * 100) : undefined;
   return <section className="panel eon-balance">
     <h2>E.ON electricity balance</h2>
-    {!forecast ? <p>A first-year estimate needs comparable meter readings, tariff data and E.ON’s installment schedule.</p> : <>
+    {!forecast ? <p>{!dashboard.eonSchedule?.historyExpanded && !dashboard.eonPayments
+      ? 'Waiting for E.ON’s installment history before estimating the balance.'
+      : 'A first-year estimate needs comparable meter readings, tariff data and E.ON’s installment schedule.'}</p> : <>
       <p><strong className="metric-value">{money(Math.abs(forecast.balance) / 100)}</strong> Estimated {balanceLabel(forecast.balance)}</p>
       <dl>
         <div><dt>Estimated electricity charges</dt><dd>{money(forecast.charges / 100)}</dd></div>

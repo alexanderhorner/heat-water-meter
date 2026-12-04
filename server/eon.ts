@@ -129,15 +129,30 @@ export function startEon(db: DB, dataDir: string) {
     if (!await openPaymentPage(page,target)) return;
     await page.getByText(/^Aktueller Abschlag:/).first().waitFor();
     await page.getByText(/^am\s+\d{2}\.\d{2}\.\d{4}\s+fällig$/i).first().waitFor();
-    const body = await page.locator('body').innerText();
+    const collapsed = await page.locator('body').innerText();
+    const more = page.getByText(/^(?:(?:mehr|alle)(?: (?:anzeigen|(?:Abschläge|Zahlungen|Termine) (?:anzeigen|einblenden)))?|Weitere (?:Abschläge|Zahlungen|Termine)(?: anzeigen)?)$/i).filter({visible:true});
+    const collapsedRows = scheduledPayments(collapsed);
+    let body = collapsed;
+    if (await more.count()===1) {
+      await more.click();
+      await page.waitForFunction(count =>
+        [...document.body.innerText.matchAll(/am\s+\d{2}\.\d{2}\.\d{4}\s+fällig/gi)].length > count,
+      collapsedRows.length);
+      body = await page.locator('body').innerText();
+    }
     const meters = [...body.matchAll(/Zählernummer:\s*([^\r\n]+)/gi)];
     if (meters.length!==1 || digest(meters[0][1].trim())!==meter) return;
     const rows = scheduledPayments(body);
     const through = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'}).format(Date.now());
+    const historyExpanded = rows.some(row=>row.date<through && !collapsedRows.some(visible=>visible.date===row.date));
     const previous = JSON.parse(getSetting(db,'eon_schedule')??'null') as EonSchedule|null;
     const retained = previous?.meter===meter ? previous.rows.filter(row=>row.date<=through) : [];
     const byDate = new Map([...retained,...rows].map(row=>[row.date,row]));
-    const schedule: EonSchedule = {through,rows:[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date)),meter,monthly:monthlyInstallment(body)};
+    const schedule: EonSchedule = {
+      through, rows:[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date)), meter,
+      monthly:monthlyInstallment(body),
+      historyExpanded: historyExpanded || (previous?.meter===meter && previous.historyExpanded===true),
+    };
     setSetting(db,'eon_schedule',JSON.stringify(schedule));
   }
 

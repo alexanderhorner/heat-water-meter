@@ -10,7 +10,7 @@ const sample: Pick<Dashboard, 'prices'|'eonReadings'|'eonSchedule'|'eonPayments'
     {meter: 'test', date: '2023-09-19', kwh: 160, reason: 'Reading'},
   ],
   eonSchedule: {
-    through: '2023-10-10', meter: 'test', monthly: {day: 19, cents: 2600},
+    through: '2023-10-10', meter: 'test', monthly: {day: 19, cents: 2600}, historyExpanded: true,
     rows: [
       {date: '2023-08-19', cents: 9000},
       {date: '2023-09-19', cents: 1800},
@@ -57,4 +57,22 @@ test('waits for the recurring installment before extending an older imported sch
   assert.equal(eonForecast({
     ...sample, eonSchedule: {...sample.eonSchedule!, monthly: undefined},
   }, '2023-10-10'), undefined);
+});
+
+test('withholds the balance when only the collapsed schedule was imported', () => {
+  assert.equal(eonForecast({
+    ...sample, eonSchedule: {...sample.eonSchedule!, historyExpanded: undefined},
+  }, '2023-10-10'), undefined);
+});
+
+test('credits earlier installments at their original amounts after history is expanded', () => {
+  const result = eonForecast({
+    ...sample,
+    eonSchedule: {
+      ...sample.eonSchedule!,
+      rows: [{date: '2023-08-27', cents: 10000}, ...sample.eonSchedule!.rows],
+    },
+  }, '2023-10-10')!;
+  assert.equal(result.assumedPast, 11800);
+  assert.equal(result.balance, -5340);
 });

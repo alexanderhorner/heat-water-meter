@@ -13,7 +13,7 @@ export function eonForecast(
   {eonReadings, eonSchedule, eonPayments, prices}: Pick<Dashboard, 'eonReadings'|'eonSchedule'|'eonPayments'|'prices'>,
   today: string,
 ) {
-  if (!eonSchedule) return;
+  if (!eonSchedule || (!eonSchedule.historyExpanded && !eonPayments)) return;
   const readings = eonReadings.filter(row => row.meter === eonSchedule.meter && row.date <= today);
   const startDate = prices?.electricity?.map(tariff => tariff.from).sort()
     .find(date => readings.some(row => row.date === date));

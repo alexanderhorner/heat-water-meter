@@ -53,6 +53,7 @@ export interface EonSchedule {
   meter: string;
   rows: {date: string; cents: number}[];
   monthly?: {day: number; cents: number};
+  historyExpanded?: boolean;
 }
 
 export interface Dashboard {
