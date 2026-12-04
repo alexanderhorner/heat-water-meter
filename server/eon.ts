@@ -5,7 +5,7 @@ import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { digest, getSetting, setSetting, transaction } from './db.ts';
 import type { DB } from './db.ts';
 
-const meterUrl = 'https://www.eon.de/de/meineonda/mein-zaehlerstand.html';
+const meterUrl = new URL('https://www.eon.de/de/meineonda/mein-zaehlerstand.html');
 const authOrigin = 'https://auth.eon.de';
 const hour = 60 * 60_000;
 const codeLifetime = 5 * 60_000;
@@ -63,7 +63,7 @@ export function startEon(db: DB, dataDir: string) {
       const context = await browser.newContext({ locale: 'de-DE', timezoneId: 'Europe/Berlin', storageState: state });
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
-      const response = await page.goto(meterUrl, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+      const response = await page.goto(meterUrl.href, { waitUntil: 'domcontentloaded', timeout: 20_000 });
       if (await response?.headerValue('cf-mitigated') === 'challenge') {
         throw new Error('E.ON asked for a browser security check.');
       }
@@ -75,8 +75,8 @@ export function startEon(db: DB, dataDir: string) {
   }
 
   async function collect({ context, page }: Session) {
-    await page.waitForURL((url) => url.href === meterUrl, { timeout: 15_000 });
-    await page.getByText('Ablesegrund:', { exact: false }).first().waitFor();
+    await page.waitForURL((url) => url.origin === meterUrl.origin && url.pathname === meterUrl.pathname, { timeout: 20_000 });
+    await page.waitForFunction(() => document.body.innerText.includes('Ablesegrund:'), { }, { timeout: 15_000 });
     const rows = parseEonReadings(await page.locator('body').innerText());
     const state = await context.storageState({ indexedDB: true });
     const upsert = db.prepare(`INSERT INTO eon_readings (meter, reading_date, kwh, reason) VALUES (?,?,?,?)
@@ -145,12 +145,20 @@ export function startEon(db: DB, dataDir: string) {
     const { page } = session;
     if (new URL(page.url()).origin !== authOrigin) throw new Error('Unrecognized E.ON verification page.');
     const field = page.locator('input[name=code]:visible');
-    await field.fill(code);
-    const remember = page.locator('input[name=rememberBrowser]');
-    if (await remember.isVisible()) await remember.check();
-    await page.getByRole('button', { name: 'Fortfahren', exact: true }).click();
+    let step = 'entering the code';
     try {
+      await field.fill(code);
+      const remember = page.locator('input[name=rememberBrowser]');
+      if (await remember.isVisible()) {
+        await remember.check({ timeout: 2_000 }).catch(() => {});
+      }
+      step = 'submitting the code';
+      await field.press('Enter');
+      step = 'reading the account';
       await collect(session);
+    } catch (error) {
+      console.warn(`E.ON verification stopped while ${step}.`);
+      throw error;
     } finally {
       if (new URL(page.url()).origin !== authOrigin || Date.now() >= session.expires) await closePending();
     }
