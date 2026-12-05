@@ -177,3 +177,10 @@ table caption {text-align:left;font-weight:650;margin-top:8px}.brief-panel .tabl
 .period-controls {display:flex;align-items:end;gap:8px;flex-wrap:wrap;padding:12px;background:#fffefa;border:1px solid var(--line);border-radius:12px}
 .period-controls label {display:grid;gap:4px;font-size:.78rem;color:var(--muted)}
 .period-controls button {min-width:36px;min-height:36px}
+.meter-line {width:100%;display:block;margin-top:8px}.meter-line text{fill:var(--muted);font:10px system-ui}
+.meter-current{stroke:#197d69;stroke-width:3}.meter-previous{stroke:#7d7aab;stroke-width:2}.meter-target{stroke:#9b7840;stroke-width:1.6;stroke-dasharray:4 4}
+.reading-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px;padding:0;list-style:none;margin:14px 0}
+.reading-cards>li,.reading-cards>article{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:11px}
+.reading-cards li>div,.reading-cards article>div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;margin-top:7px}
+.reading-cards span,.reading-cards time {font-size:.84rem;color:var(--muted)}
+.reading-cards button {margin-top:8px}

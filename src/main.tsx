@@ -121,9 +121,11 @@ function ReadingExplorer({ data }: { data: Reading[] }) {
     <header className="section-header"><div><h2 id="detail-title">Monthly detail</h2><p>Usage and comparison readings for one month.</p></div>
       <label>Reading month <select value={period} onChange={(event) => select(event.target.value)}>{periods.map((id) => <option key={id} value={id}>{fmtMonth(id)}</option>)}</select></label>
     </header>
-    <div className="table-scroll" tabIndex={0} aria-label="Monthly readings"><table><thead><tr><th>Series</th><th>Published</th><th>BRUNATA estimate</th><th>{fmtMonth(priorPeriod)} published</th></tr></thead>
-      <tbody>{[...groups].map(([key, group]) => <tr key={key}><th scope="row">{group.label}</th><td>{value(group.published)}</td><td>{value(group.estimate)}</td><td>{value(previous.get(key))}</td></tr>)}</tbody>
-    </table></div><p className="metric-note">A dash means BRUNATA has no archived value for that entry.</p>
+    <div className="reading-cards" aria-label="Monthly readings">{[...groups].map(([key, group])=>
+      <article key={key}><h3>{group.label}</h3>{([
+        ['Published',group.published],['BRUNATA estimate',group.estimate],[fmtMonth(priorPeriod),previous.get(key)],
+      ] as const).map(([label,row])=>row&&<div key={label}><span>{label}</span><b>{value(row)}</b></div>)}</article>
+    )}</div>
   </section>;
 }
 
@@ -241,7 +243,7 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
   const display = (value: number | null) => value === null ? '—' : meterAmount.format(value);
   return <section className="panel manual-water" aria-labelledby="manual-water-title">
     <h2 id="manual-water-title">Manual water readings</h2>
-    <p>Enter the total shown on either meter or both. Costs below cover consumption since the previous reading of that meter.</p>
+    <p>Enter the total shown on either meter.</p>
     <form key={replace?.id??0} onSubmit={save}>
       <label>Hot water meter (m³)<input name="hotWater" defaultValue={replace?.hotWater??undefined} type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
       <label>Cold water meter (m³)<input name="coldWater" defaultValue={replace?.coldWater??undefined} type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
@@ -254,13 +256,12 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
       const interval = waterIntervals(readings,metric)[0];
       return <div key={metric}><dt>{metric==='hotWater'?'Hot':'Cold'} water consumed</dt><dd>{interval ? meterAmount.format(interval.volume)+' m³ · '+price({metric,unit:'m³',value:interval.volume}):'—'}</dd><small>{interval ? when(interval.start)+' – '+when(interval.end) : 'Needs two comparable readings'}</small></div>;
     })}</dl>}
-    {readings.length > 0 && <div className="table-scroll"><table aria-label="Recent manual water readings">
-      <thead><tr><th scope="col">Recorded</th><th scope="col">Hot (m³)</th><th scope="col">Cold (m³)</th><th scope="col">Action</th></tr></thead>
-      <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td>{(['hotWater','coldWater'] as const).map(metric=>{
-        const interval=waterIntervals(readings,metric).find(item=>item?.end===row.recordedAt);
-        return <td key={metric}>{display(row[metric])}{interval && <small className="cost">{price({metric,unit:'m³',value:interval.volume})}</small>}</td>;
-      })}<td><button type="button" disabled={busy} onClick={()=>{setReplace(row);setSubmissionId(crypto.randomUUID());document.getElementById('manual-water-title')?.scrollIntoView();}}>Correct</button></td></tr>)}</tbody>
-    </table></div>}
+    {readings.length > 0 && <ul className="reading-cards" aria-label="Recent manual water readings">
+      {readings.map(row=><li key={row.id}><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time>
+        {(['hotWater','coldWater'] as const).map(metric=>row[metric]!==null&&<div key={metric}><span>{metric==='hotWater'?'Hot water':'Cold water'} · m³</span><b>{display(row[metric])}</b></div>)}
+        <button type="button" className="secondary" disabled={busy} onClick={()=>{setReplace(row);setSubmissionId(crypto.randomUUID());document.getElementById('manual-water-title')?.scrollIntoView();}}>Correct</button>
+      </li>)}
+    </ul>}
   </section>;
 }
 

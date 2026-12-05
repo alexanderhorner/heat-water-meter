@@ -1,5 +1,6 @@
 import { comparisonWindow, periodWindow, windowUsage, type PeriodKind } from './usagePeriods';
-import { addDays, berlinDay } from './calendar';
+import { MeterLines } from './MeterLines';
+import { addDays, berlinDay, berlinMidnight } from './calendar';
 import { useState } from 'react';
 import { monthlyUsage } from './monthlyUsage';
 import { offsetMonth, waterIntervals } from './insights';
@@ -42,7 +43,7 @@ export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:
   const installment = dashboard.eonSchedule?.rows.find(row=>row.date.startsWith(month+'-'));
   const energy=series[1].points.map(point=>({...point,actual:point.hotEnergy,expected:point.energyExpected}));
   const charts=[...series,...(energy.some(point=>point.actual!==undefined)?[{label:'Water heating energy',unit:'kWh',points:energy}]:[])];
-  const visibleCharts=charts.filter(item=>item.points.some(point=>point.actual!==undefined || point.expected!==undefined));
+  const visibleCharts=charts.filter(item=>(item.label==='Heating'||item.label==='Water heating energy') && item.points.some(point=>point.actual!==undefined || point.expected!==undefined));
   return <div className="cost-overview">
     <div className="period-controls">
       <label>Period<select value={kind} onChange={event=>setKind(event.target.value as PeriodKind)}><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option></select></label>
@@ -79,6 +80,10 @@ export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:
         lastReading ? <span>{number.format(lastReading[metric]!)} m³ meter total · {readingDate.format(lastReading.recordedAt)} · <a href="#meters">Add next reading</a></span> : <a href="#meters">Add water reading</a>)}
       {index===1 && row.actual!==undefined && row.hotEnergy!==undefined && <span>{number.format(row.hotEnergy)} kWh water heating</span>}
     </section>})}</div>
+    <header className="usage-history-heading"><h2>Meter usage</h2><div className="usage-key"><span>Selected period</span>{comparison&&<span>Comparison</span>}</div></header>
+    <div className="utility-grid history-grid">{(['hotWater','coldWater','electricity'] as const).map(meter=>
+      <MeterLines key={meter} dashboard={dashboard} meter={meter} start={berlinMidnight(window[0])} end={berlinMidnight(window[1])} prior={comparison&&[berlinMidnight(comparison[0]),berlinMidnight(comparison[1])]}/>
+    )}</div>
     <header className="usage-history-heading"><h2>Monthly usage history</h2><div className="usage-key"><span>Usage</span><span>Expected</span></div></header>
     <div className="utility-grid history-grid">{visibleCharts.map(item=>{
       const peak=Math.max(1,...item.points.flatMap(point=>[point.actual??0,point.expected??0]));
