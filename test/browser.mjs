@@ -178,6 +178,8 @@ try {
  });
  await page.goto(base+'/#overview');
  await page.reload();
+ await page.getByLabel('Billing month').selectOption('2026-12');
+ await page.locator('.utility-1').getByText(/Measured · 2.25 m³/).waitFor();
  await page.getByLabel('Billing month').selectOption('2026-10');
  await page.locator('.utility-1').getByText('€2.08 below expected').waitFor();
  await page.getByRole('heading',{name:'Water heating energy kWh'}).waitFor();
