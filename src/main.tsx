@@ -4,9 +4,9 @@ import { meterCost } from './meterCosts';
 import { CostOverview } from './CostOverview';
 import { EonBalance } from './EonBalance';
 import { Pricing, PriceNotes, useReadingPrice } from './PriceNotes';
-import { money, pricedNotice } from './pricing';
+import { money, pricedNotice, reference } from './pricing';
 import { Power } from "./UsageBrief";
-import { StrictMode, useEffect, useRef, useState } from 'react';
+import { StrictMode, useContext, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
@@ -203,7 +203,13 @@ function difference(value: number, baseline: number, unit: string) {
 }
 
 function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manualWaterReadings']; onSave: () => void }) {
-  const price = useReadingPrice();
+  const prices = useContext(Pricing);
+  const intervals = {hotWater:waterIntervals(readings,'hotWater'),coldWater:waterIntervals(readings,'coldWater')};
+  const waterCost = (metric:'hotWater'|'coldWater', interval:{start:number;end:number;volume:number}) => {
+    const cost=meterCost(prices,'water',interval.start,interval.end,interval.volume);
+    const heat=metric==='hotWater'?interval.volume*reference.hotWaterKwh*(prices.heat?.perKwh??reference.heat):0;
+    return cost===undefined?undefined:cost+heat;
+  };
   const [submissionId,setSubmissionId] = useState(()=>crypto.randomUUID());
   const [replace,setReplace] = useState<Dashboard['manualWaterReadings'][number]>();
   const [busy, setBusy] = useState(false);
@@ -253,12 +259,22 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
     </form>
     {feedback && <p className={feedback.error ? 'error' : undefined} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
     {readings.length>0 && <dl className="range-stats">{(['hotWater','coldWater'] as const).map(metric=>{
-      const interval = waterIntervals(readings,metric)[0];
-      return <div key={metric}><dt>{metric==='hotWater'?'Hot':'Cold'} water consumed</dt><dd>{interval ? volume.format(interval.volume)+' m³ · '+price({metric,unit:'m³',value:interval.volume}):'—'}</dd><small>{interval ? when(interval.start)+' – '+when(interval.end) : 'Needs two comparable readings'}</small></div>;
+      const interval = intervals[metric][0];
+      const cost = interval && waterCost(metric,interval);
+      return <div key={metric}><dt>{metric==='hotWater'?'Hot':'Cold'} water consumed</dt><dd>{interval ? volume.format(interval.volume)+' m³'+(cost===undefined?'':' · ≈ '+money(cost)):'—'}</dd><small>{interval ? when(interval.start)+' – '+when(interval.end) : 'Needs two comparable readings'}</small></div>;
     })}</dl>}
     {readings.length > 0 && <ul className="reading-cards" aria-label="Recent manual water readings">
       {readings.map(row=><li key={row.id}><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time>
-        {(['hotWater','coldWater'] as const).map(metric=>row[metric]!==null&&<div key={metric}><span>{metric==='hotWater'?'Hot water':'Cold water'} · m³</span><b>{display(row[metric])}</b></div>)}
+        {(['hotWater','coldWater'] as const).map(metric=>{
+          if(row[metric]===null)return null;
+          const sameTime=readings.filter(item=>item.recordedAt===row.recordedAt&&item[metric]!==null);
+          const interval=sameTime.length===1?intervals[metric].find(item=>item?.end===row.recordedAt):undefined;
+          const comparable=interval&&readings.filter(item=>item.recordedAt===interval.start&&item[metric]!==null).length===1?interval:undefined;
+          const cost=comparable&&waterCost(metric,comparable);
+          return <div key={metric}><span>{metric==='hotWater'?'Hot water':'Cold water'} · m³</span><b>{display(row[metric])}</b>
+            <small className="reading-change">{comparable ? '+'+volume.format(comparable.volume)+' m³'+(cost===undefined?'':' · ≈ '+money(cost)) : 'No comparable prior reading'}</small>
+          </div>;
+        })}
         <button type="button" className="secondary" disabled={busy} onClick={()=>{setReplace(row);setSubmissionId(crypto.randomUUID());document.getElementById('manual-water-title')?.scrollIntoView();}}>Correct</button>
       </li>)}
     </ul>}
@@ -424,25 +440,26 @@ function EonConnection({ refresh }: { refresh: () => void }) {
 }
 
 function ElectricityReadings({ readings, imported, prices }: { prices:Dashboard['prices']; readings: Dashboard['electricityReadings']; imported: Dashboard['eonReadings'] }) {
-  function intervalPrice(points:{time:number;value:number}[],time:number,value:number) {
+  function intervalDetails(points:{time:number;value:number}[],time:number,value:number) {
     const current=points.filter(p=>p.time===time);
     const before=points.filter(p=>p.time<time).sort((a,b)=>b.time-a.time)[0];
-    if (!before || current.some(p=>p.value!==value) || points.some(p=>p.time===before.time && p.value!==before.value)) return '—';
-    const cost=meterCost(prices??{},'electricity',before.time,time,value-before.value);
-    return cost===undefined?'—':'≈ '+money(cost);
+    if (!before || current.some(p=>p.value!==value) || points.some(p=>p.time===before.time && p.value!==before.value)) return 'No comparable prior reading';
+    const delta=value-before.value;
+    const cost=meterCost(prices??{},'electricity',before.time,time,delta);
+    return cost===undefined?'No comparable prior reading':'+'+meterAmount.format(delta)+' kWh · ≈ '+money(cost);
   }
   return <section className="panel manual-water" aria-labelledby="electricity-title">
     <h2 id="electricity-title">Electricity meter readings</h2>
     {imported.length > 0 && <div className="table-scroll"><table aria-label="Readings imported from E.ON">
-      <thead><tr><th scope="col">E.ON reading date</th><th scope="col">Meter total (kWh)</th><th scope="col">Interval cost</th><th scope="col">Reason</th></tr></thead>
+      <thead><tr><th scope="col">E.ON reading date</th><th scope="col">Meter total (kWh)</th><th scope="col">Change since previous · est. cost</th><th scope="col">Reason</th></tr></thead>
       <tbody>{imported.map((row) => <tr key={JSON.stringify([row.meter, row.date, row.kwh, row.reason])}>
-        <td><time dateTime={row.date}>{eonDate.format(new Date(row.date))}</time></td><td>{meterAmount.format(row.kwh)}</td><td>{intervalPrice(imported.filter(p=>p.meter===row.meter).map(p=>({time:berlinMidnight(p.date),value:p.kwh})),berlinMidnight(row.date),row.kwh)}</td><td>{row.reason}</td>
+        <td><time dateTime={row.date}>{eonDate.format(new Date(row.date))}</time></td><td>{meterAmount.format(row.kwh)}</td><td>{intervalDetails(imported.filter(p=>p.meter===row.meter).map(p=>({time:berlinMidnight(p.date),value:p.kwh})),berlinMidnight(row.date),row.kwh)}</td><td>{row.reason}</td>
       </tr>)}</tbody>
     </table></div>}
     <div className="actions"><EonLink url={eonMeterUrl}>Enter Zählerstand on E.ON</EonLink></div>
     {readings.length > 0 && <div className="table-scroll"><table aria-label="Recent electricity meter readings">
-      <thead><tr><th scope="col">Recorded</th><th scope="col">Meter total (kWh)</th><th scope="col">Interval cost</th></tr></thead>
-      <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td><td>{meterAmount.format(row.kwh)}</td><td>{intervalPrice(readings.map(p=>({time:p.recordedAt,value:p.kwh})),row.recordedAt,row.kwh)}</td></tr>)}</tbody>
+      <thead><tr><th scope="col">Recorded</th><th scope="col">Meter total (kWh)</th><th scope="col">Change since previous · est. cost</th></tr></thead>
+      <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td><td>{meterAmount.format(row.kwh)}</td><td>{intervalDetails(readings.map(p=>({time:p.recordedAt,value:p.kwh})),row.recordedAt,row.kwh)}</td></tr>)}</tbody>
     </table></div>}
   </section>;
 }

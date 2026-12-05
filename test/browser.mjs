@@ -201,6 +201,8 @@ try {
  await page.getByRole('link',{name:'Electricity',exact:true}).click();
  await page.getByText('Reading intervals',{exact:true}).click();
  await page.getByRole('list',{name:'Consumption between meter readings'}).getByText('50 kWh',{exact:true}).waitFor();
+ await page.goto(base+'/#electricity-title');
+ await page.getByRole('table',{name:'Readings imported from E.ON'}).getByText(/\+50 kWh · ≈ 18,99/).waitFor();
  await page.getByRole('link',{name:'Reports',exact:true}).click();
  await page.getByRole('link',{name:'Alerts',exact:true}).click();
  await page.getByText('No updates in this view yet.').waitFor();
@@ -209,6 +211,7 @@ try {
  await page.goto(base+'/#manual-water-title');
  await page.getByRole('heading',{name:'Manual water readings'}).waitFor();
  assert.match(await page.locator('.manual-water .range-stats').innerText(),/2,25 m³/);
+ await page.getByRole('list',{name:'Recent manual water readings'}).getByText(/\+2,25 m³ · ≈/).waitFor();
  assert.deepEqual(errors,[]);
  console.log('Verified passkeys, data protection, chart filters, manual water entry and persistence, archive download and service worker.');
 } finally {
