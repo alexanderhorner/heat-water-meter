@@ -1,26 +1,27 @@
+import { berlinMidnight } from './calendar.ts';
 import { buildingPair, offsetMonth } from './insights.ts';
 import { electricityCost, reference } from './pricing.ts';
 import type { Dashboard, Reading } from './model.ts';
 
-const berlin = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'});
 const volume = /^m[³3]$|^m\^3$/i;
 export const utilities = ['Heating','Hot water','Cold water','Electricity'] as const;
 
-export function meterMonth(points: {day:string; value:number}[], month:string) {
-  const values = new Map<string,number>();
+export function meterMonth(points: {day?:string; time?:number; value:number}[], month:string) {
+  const values = new Map<number,number>();
   for (const point of points) {
-    const old = values.get(point.day);
-    values.set(point.day,old===undefined || old===point.value ? point.value : NaN);
+    const time = point.time ?? berlinMidnight(point.day!);
+    const old = values.get(time);
+    values.set(time,old===undefined || old===point.value ? point.value : NaN);
   }
-  const start = Date.parse(month+'-01');
-  const end = Date.parse(offsetMonth(month,1)+'-01');
+  const start = berlinMidnight(month+'-01');
+  const end = berlinMidnight(offsetMonth(month,1)+'-01');
   let covered = 0;
   let amount = 0;
-  const ordered = [...values].sort(([a],[b])=>a.localeCompare(b));
+  const ordered = [...values].sort(([a],[b])=>a-b);
   for (let i=1;i<ordered.length;i++) {
     const [before, left] = ordered[i-1];
     const [after, right] = ordered[i];
-    const a=Date.parse(before), b=Date.parse(after);
+    const a=before, b=after;
     const overlap=Math.min(b,end)-Math.max(a,start);
     if (overlap<=0) continue;
     if (!Number.isFinite(right-left) || right<left) return;
@@ -42,11 +43,11 @@ export function monthlyUsage(dashboard:Dashboard, readings:Reading[], month:stri
   const waterRate=prices.water?.perM3 ?? reference.water;
   const meters=new Set(dashboard.eonReadings.map(row=>row.meter));
   const power=meters.size===1 ? dashboard.eonReadings.map(row=>({day:row.date,value:row.kwh})) :
-    meters.size===0 ? dashboard.electricityReadings.map(row=>({day:berlin.format(row.recordedAt),value:row.kwh})) : [];
+    meters.size===0 ? dashboard.electricityReadings.map(row=>({time:row.recordedAt,value:row.kwh})) : [];
   const usage=readings.filter(row=>row.role==='usage');
   const published=(metric:Reading['metric'],unit:RegExp,period:string)=>usage.find(row=>row.metric===metric && unit.test(row.unit.trim()) && row.period===period)?.value;
   const water=(metric:'hotWater'|'coldWater',period:string)=> published(metric,volume,period) ?? meterMonth(
-    dashboard.manualWaterReadings.flatMap(row=>row[metric]===null?[]:[{day:berlin.format(row.recordedAt),value:row[metric]}]),period);
+    dashboard.manualWaterReadings.flatMap(row=>row[metric]===null?[]:[{time:row.recordedAt,value:row[metric]}]),period);
   const kwh=(metric:'heat'|'hotWater',period:string)=>published(metric,/^kwh$/i,period);
   const heat=(period:string)=>kwh('heat',period);
   const electricity=(period:string)=>meterMonth(power,period);

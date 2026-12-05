@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { monthlyUsage } from './monthlyUsage';
-import { offsetMonth } from './insights';
+import { offsetMonth, waterIntervals } from './insights';
 import { money } from './pricing';
 import type { Dashboard, Reading } from './model';
 
 const date = new Intl.DateTimeFormat('en-GB',{month:'short',year:'numeric',timeZone:'UTC'});
 const fmt = (period:string)=>date.format(new Date(period+'-01T00:00:00Z'));
+const readingDate = new Intl.DateTimeFormat('en-GB',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Berlin'});
 const number = new Intl.NumberFormat('en',{maximumFractionDigits:2});
 const difference = (value:number) => Math.abs(value)<.005 ? 'In line with expected' : money(Math.abs(value))+(value>0?' above expected':' below expected');
 
@@ -41,7 +42,11 @@ export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:
       </div>
     </section>
     <div className="overview-section"><h2>Cost breakdown</h2><a href="#meters">Meter readings →</a></div>
-    <div className="utility-grid">{rows.map((row,index)=><section className={'panel utility utility-'+index} key={row.label}>
+    <div className="utility-grid">{rows.map((row,index)=>{
+      const metric=index===1?'hotWater':index===2?'coldWater':undefined;
+      const interval=metric&&waterIntervals(dashboard.manualWaterReadings,metric)[0];
+      const lastReading=metric&&dashboard.manualWaterReadings.find(item=>item[metric]!==null);
+      return <section className={'panel utility utility-'+index} key={row.label}>
       <h3>{row.label}</h3>
       {row.cost===undefined?<><span className="utility-gap">—</span><small>{index===3?'Month needs a closing reading':row.expected!==undefined?number.format(row.expected)+' '+row.unit+' expected':'No full-month usage'}</small></>:<>
         <strong>{money(row.cost)}</strong>
@@ -49,7 +54,10 @@ export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:
         {row.expectedCost!==undefined ? <small className={row.cost>row.expectedCost?'over':'under'}>{difference(row.cost-row.expectedCost)}</small> :
           index===3 && installment && <small>vs {money(installment.cents/100)} scheduled · {money(Math.abs(row.cost-installment.cents/100))} {row.cost>installment.cents/100?'over':'under'}</small>}
       </>}
-    </section>)}</div>
+      {metric && row.actual===undefined && (interval ? <span>{number.format(interval.volume)} m³ · {readingDate.format(interval.start)} – {readingDate.format(interval.end)}</span> :
+        lastReading ? <span>{number.format(lastReading[metric]!)} m³ meter total · {readingDate.format(lastReading.recordedAt)} · <a href="#meters">Add next reading</a></span> : <a href="#meters">Add water reading</a>)}
+      {index===1 && row.actual!==undefined && row.hotEnergy!==undefined && <span>{number.format(row.hotEnergy)} kWh water heating</span>}
+    </section>})}</div>
     <header className="usage-history-heading"><h2>Usage history</h2><div className="usage-key"><span>Usage</span><span>Expected</span></div></header>
     <div className="utility-grid history-grid">{visibleCharts.map(item=>{
       const peak=Math.max(1,...item.points.flatMap(point=>[point.actual??0,point.expected??0]));

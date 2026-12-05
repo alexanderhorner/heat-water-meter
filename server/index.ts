@@ -135,7 +135,7 @@ app.get('/api/dashboard', privateRoute, async (): Promise<Dashboard> => {
     readings: readings.filter((r) => r.role !== 'estimate' || !published.has(key(r))),
     electricityReadings: electricityReadings(db, 10),
     eonReadings: eonReadings(db, 40),
-    manualWaterReadings: manualWaterReadings(db, 10),
+    manualWaterReadings: manualWaterReadings(db),
     notices: db.prepare('SELECT id,created_at AS createdAt,kind,title,body FROM notices ORDER BY created_at DESC LIMIT 60').all() as unknown as Notice[],
     scopes: db.prepare('SELECT id,label FROM scopes ORDER BY label').all() as Dashboard['scopes'],
     sync: syncState(db),
@@ -143,15 +143,28 @@ app.get('/api/dashboard', privateRoute, async (): Promise<Dashboard> => {
   };
 });
 const manualWaterSchema = z.object({
+  submissionId: z.uuid().optional(),
+  recordedAt: z.number().int().min(0).optional(),
+  replaces: z.number().int().positive().optional(),
   hotWater: z.number().nonnegative().optional(),
   coldWater: z.number().nonnegative().optional(),
 }).refine(({ hotWater, coldWater }) => hotWater !== undefined || coldWater !== undefined);
 app.post('/api/manual-water-readings', privateRoute, async (request, reply) => {
   const parsed = manualWaterSchema.safeParse(request.body);
   if (!parsed.success) return reply.code(400).send({ error: 'Enter a valid, non-negative reading for at least one water meter.' });
-  const { hotWater, coldWater } = parsed.data;
-  db.prepare('INSERT INTO manual_water_readings (recorded_at, hot_water, cold_water) VALUES (?, ?, ?)').run(Date.now(), hotWater ?? null, coldWater ?? null);
-  return reply.code(201).send({ ok: true });
+  const { hotWater, coldWater, submissionId, recordedAt, replaces } = parsed.data;
+  const now = Date.now();
+  if (recordedAt !== undefined && recordedAt > now) return reply.code(400).send({error:'Enter a reading time in the past.'});
+  const result = transaction(db, () => {
+    const saved = submissionId && db.prepare('SELECT reading_id FROM water_submissions WHERE submission_id=?').get(submissionId);
+    if (saved) return 200;
+    const original = replaces ? db.prepare('SELECT recorded_at FROM manual_water_readings WHERE id=? AND id NOT IN (SELECT replaces FROM water_submissions WHERE replaces IS NOT NULL)').get(replaces) : undefined;
+    if (replaces && !original) return 409;
+    const row = db.prepare('INSERT INTO manual_water_readings (recorded_at, hot_water, cold_water) VALUES (?, ?, ?)').run(recordedAt ?? original?.recorded_at ?? now, hotWater ?? null, coldWater ?? null);
+    db.prepare('INSERT INTO water_submissions VALUES (?,?,?,?)').run(row.lastInsertRowid,submissionId??null,now,replaces??null);
+    return 201;
+  });
+  return reply.code(result).send(result===409?{error:'This reading was already replaced.'}:{ok:true});
 });
 const electricitySchema = z.object({ kwh: z.number().nonnegative() });
 app.post('/api/electricity-readings', privateRoute, async (request, reply) => {
@@ -163,7 +176,7 @@ app.post('/api/electricity-readings', privateRoute, async (request, reply) => {
 
 app.get('/api/export', privateRoute, async (_request, reply) => {
   const snapshots = db.prepare('SELECT source,first_seen AS firstSeen,last_seen AS lastSeen,content FROM snapshots ORDER BY id').all().map((row) => ({ source: row.source, firstSeen: row.firstSeen, lastSeen: row.lastSeen, chart: gunzipSync(row.content as Uint8Array).toString('utf8') }));
-  return reply.header('Content-Disposition', 'attachment; filename="heat-water-archive.json"').send({ readings: allReadings(db), manualWaterReadings: manualWaterReadings(db), electricityReadings: electricityReadings(db), eonReadings: eonReadings(db), snapshots });
+  return reply.header('Content-Disposition', 'attachment; filename="heat-water-archive.json"').send({ readings: allReadings(db), manualWaterReadings: manualWaterReadings(db,-1,true), waterSubmissions: db.prepare('SELECT * FROM water_submissions').all(), electricityReadings: electricityReadings(db), eonReadings: eonReadings(db), snapshots });
 });
 app.post('/api/push', privateRoute, async (request, reply) => {
   const parsed = subscriptionSchema.safeParse(request.body);

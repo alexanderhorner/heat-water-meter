@@ -42,6 +42,12 @@ export function openDatabase(path: string) {
       cold_water REAL CHECK (cold_water >= 0),
       CHECK (hot_water IS NOT NULL OR cold_water IS NOT NULL)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS water_submissions (
+      reading_id INTEGER PRIMARY KEY REFERENCES manual_water_readings(id),
+      submission_id TEXT UNIQUE,
+      submitted_at INTEGER NOT NULL,
+      replaces INTEGER UNIQUE REFERENCES manual_water_readings(id)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS snapshots (
       id INTEGER PRIMARY KEY, source TEXT NOT NULL, digest TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, content BLOB NOT NULL,
       UNIQUE(source, digest)
@@ -104,8 +110,8 @@ export function saveCapture(db: DB, capture: Capture, now: number) {
 
 export const allReadings = (db: DB) => db.prepare('SELECT scope,series,period,unit,metric,label,value,role FROM readings ORDER BY period DESC,scope,series').all() as unknown as Reading[];
 
-export function manualWaterReadings(db: DB, limit = -1): ManualWaterReading[] {
-  return db.prepare('SELECT id, recorded_at AS recordedAt, hot_water AS hotWater, cold_water AS coldWater FROM manual_water_readings ORDER BY id DESC LIMIT ?').all(limit) as unknown as ManualWaterReading[];
+export function manualWaterReadings(db: DB, limit = -1, includeReplaced = false): ManualWaterReading[] {
+  return db.prepare('SELECT id, recorded_at AS recordedAt, hot_water AS hotWater, cold_water AS coldWater FROM manual_water_readings WHERE (? OR id NOT IN (SELECT replaces FROM water_submissions WHERE replaces IS NOT NULL)) ORDER BY recorded_at DESC, id DESC LIMIT ?').all(Number(includeReplaced), limit) as unknown as ManualWaterReading[];
 }
 
 export function addNotice(db: DB, notice: Notice) {

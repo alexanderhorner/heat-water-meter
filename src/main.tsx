@@ -202,6 +202,8 @@ const meterAmount = new Intl.NumberFormat('en', { maximumSignificantDigits: 21 }
 
 function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manualWaterReadings']; onSave: () => void }) {
   const price = useReadingPrice();
+  const [submissionId,setSubmissionId] = useState(()=>crypto.randomUUID());
+  const [replace,setReplace] = useState<Dashboard['manualWaterReadings'][number]>();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
 
@@ -211,6 +213,7 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
     const data = new FormData(form);
     const hot = data.get('hotWater');
     const cold = data.get('coldWater');
+    const time = String(data.get('recordedAt')??'');
     if (hot === '' && cold === '') {
       setFeedback({ text: 'Enter at least one meter reading.', error: true });
       return;
@@ -219,10 +222,13 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
     setFeedback(undefined);
     try {
       await api('manual-water-readings', 'POST', {
+        submissionId, replaces:replace?.id, recordedAt:time ? new Date(time).getTime() : undefined,
         hotWater: hot === '' ? undefined : Number(hot),
         coldWater: cold === '' ? undefined : Number(cold),
       });
       form.reset();
+      setSubmissionId(crypto.randomUUID());
+      setReplace(undefined);
       setFeedback({ text: 'Meter readings saved.' });
       onSave();
     } catch (error) {
@@ -236,10 +242,12 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
   return <section className="panel manual-water" aria-labelledby="manual-water-title">
     <h2 id="manual-water-title">Manual water readings</h2>
     <p>Enter the total shown on either meter or both. Costs below cover consumption since the previous reading of that meter.</p>
-    <form onSubmit={save}>
-      <label>Hot water meter (m³)<input name="hotWater" type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
-      <label>Cold water meter (m³)<input name="coldWater" type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
-      <button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save readings'}</button>
+    <form key={replace?.id??0} onSubmit={save}>
+      <label>Hot water meter (m³)<input name="hotWater" defaultValue={replace?.hotWater??undefined} type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
+      <label>Cold water meter (m³)<input name="coldWater" defaultValue={replace?.coldWater??undefined} type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
+      <label>Reading time (optional, local)<input name="recordedAt" type="datetime-local" step="1" disabled={busy}/></label>
+      {replace && <button type="button" onClick={()=>setReplace(undefined)}>Cancel correction</button>}
+      <button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : replace ? 'Save correction' : 'Save readings'}</button>
     </form>
     {feedback && <p className={feedback.error ? 'error' : undefined} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
     {readings.length>0 && <dl className="range-stats">{(['hotWater','coldWater'] as const).map(metric=>{
@@ -247,11 +255,11 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
       return <div key={metric}><dt>{metric==='hotWater'?'Hot':'Cold'} water consumed</dt><dd>{interval ? meterAmount.format(interval.volume)+' m³ · '+price({metric,unit:'m³',value:interval.volume}):'—'}</dd><small>{interval ? when(interval.start)+' – '+when(interval.end) : 'Needs two comparable readings'}</small></div>;
     })}</dl>}
     {readings.length > 0 && <div className="table-scroll"><table aria-label="Recent manual water readings">
-      <thead><tr><th scope="col">Recorded</th><th scope="col">Hot (m³)</th><th scope="col">Cold (m³)</th></tr></thead>
+      <thead><tr><th scope="col">Recorded</th><th scope="col">Hot (m³)</th><th scope="col">Cold (m³)</th><th scope="col">Action</th></tr></thead>
       <tbody>{readings.map((row) => <tr key={row.id}><td><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time></td>{(['hotWater','coldWater'] as const).map(metric=>{
         const interval=waterIntervals(readings,metric).find(item=>item?.end===row.recordedAt);
         return <td key={metric}>{display(row[metric])}{interval && <small className="cost">{price({metric,unit:'m³',value:interval.volume})}</small>}</td>;
-      })}</tr>)}</tbody>
+      })}<td><button type="button" disabled={busy} onClick={()=>{setReplace(row);setSubmissionId(crypto.randomUUID());document.getElementById('manual-water-title')?.scrollIntoView();}}>Correct</button></td></tr>)}</tbody>
     </table></div>}
   </section>;
 }
