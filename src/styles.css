@@ -174,3 +174,6 @@ table caption {text-align:left;font-weight:650;margin-top:8px}.brief-panel .tabl
 @media(max-width:520px){.cost-hero{grid-template-columns:1fr}.cost-hero-side label{justify-self:start}.history-grid{grid-template-columns:1fr}}
 .chart-reading {display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-top:8px;min-height:20px}
 .chart-reading strong {font-variant-numeric:tabular-nums;font-weight:650}
+.period-controls {display:flex;align-items:end;gap:8px;flex-wrap:wrap;padding:12px;background:#fffefa;border:1px solid var(--line);border-radius:12px}
+.period-controls label {display:grid;gap:4px;font-size:.78rem;color:var(--muted)}
+.period-controls button {min-width:36px;min-height:36px}

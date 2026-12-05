@@ -1,3 +1,5 @@
+import { comparisonWindow, periodWindow, windowUsage, type PeriodKind } from './usagePeriods';
+import { addDays, berlinDay } from './calendar';
 import { useState } from 'react';
 import { monthlyUsage } from './monthlyUsage';
 import { offsetMonth, waterIntervals } from './insights';
@@ -8,15 +10,28 @@ const date = new Intl.DateTimeFormat('en-GB',{month:'short',year:'numeric',timeZ
 const fmt = (period:string)=>date.format(new Date(period+'-01T00:00:00Z'));
 const readingDate = new Intl.DateTimeFormat('en-GB',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Berlin'});
 const number = new Intl.NumberFormat('en',{maximumFractionDigits:2});
-const difference = (value:number) => Math.abs(value)<.005 ? 'In line with expected' : money(Math.abs(value))+(value>0?' above expected':' below expected');
+const difference = (value:number,label='expected') => Math.abs(value)<.005 ? 'In line with '+label : money(Math.abs(value))+(value>0?' above ':' below ')+label;
 
 export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:Reading[]}) {
   const current=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit'}).format(new Date());
   const last=offsetMonth(current,-1);
   const initial=readings.find(r=>r.role==='usage'&&r.period<=last)?.period??last;
   const [month,setMonth]=useState(initial);
+  const [kind,setKind]=useState<PeriodKind>('month');
+  const [position,setPosition]=useState(berlinDay.format(new Date()));
+  const [compare,setCompare]=useState<'expected'|'previous'|'year'>('expected');
+  const window=periodWindow(kind,kind==='month'?month+'-01':position);
+  const comparison=compare==='expected'?undefined:comparisonWindow(kind,window[0],compare);
+  const prior=comparison&&windowUsage(dashboard,readings,kind,comparison);
+  const label=compare==='expected'?'Expected':compare==='previous'?'Previous period':'Last year';
   const series=monthlyUsage(dashboard,readings,month);
-  const rows=series.map(item=>({...item,...item.points[5]}));
+  const selected=windowUsage(dashboard,readings,kind,window);
+  const rows=series.map((item,i)=>{
+    const row=selected[i], before=prior?.[i];
+    const matches=before&&(row.actual===undefined)===(before.actual===undefined);
+    return {...item,...row,expected:prior?(matches?before.actual:undefined):row.expected,
+      expectedCost:prior?(matches?before.cost:undefined):row.expectedCost};
+  });
   const priced=rows.filter(row=>row.cost!==undefined);
   const compared=priced.filter(row=>row.expectedCost!==undefined);
   const total=priced.reduce((sum,row)=>sum+row.cost!,0);
@@ -29,15 +44,21 @@ export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:
   const charts=[...series,...(energy.some(point=>point.actual!==undefined)?[{label:'Water heating energy',unit:'kWh',points:energy}]:[])];
   const visibleCharts=charts.filter(item=>item.points.some(point=>point.actual!==undefined || point.expected!==undefined));
   return <div className="cost-overview">
+    <div className="period-controls">
+      <label>Period<select value={kind} onChange={event=>setKind(event.target.value as PeriodKind)}><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option></select></label>
+      {kind==='month'? <label>Billing month<select value={month} onChange={event=>setMonth(event.target.value)}>{Array.from({length:24},(_,i)=>offsetMonth(last,-i)).concat(initial<offsetMonth(last,-23)?[initial]:[]).map(p=><option key={p} value={p}>{fmt(p)}</option>)}</select></label> :
+        <label>{kind==='week'?'Week containing':'Calendar year'}<input type={kind==='week'?'date':'number'} value={kind==='week'?position:position.slice(0,4)} min={kind==='year'?2000:undefined} max={kind==='week'?berlinDay.format(new Date()):Number(current.slice(0,4))} onChange={event=>{const value=event.target.value;if(kind==='week'&&value)setPosition(value);if(kind==='year'&&/^\d{4}$/.test(value)&&Number(value)>=2000&&Number(value)<=Number(current.slice(0,4)))setPosition(value+'-01-01');}}/></label>}
+      <label>Compare with<select value={compare} onChange={event=>setCompare(event.target.value as typeof compare)}><option value="expected">Expected use</option><option value="previous">Previous {kind}</option><option value="year">Year over year</option></select></label>
+      <span>{window[0]} – {addDays(window[1],-1)}{comparison&&' vs '+comparison[0]+' – '+addDays(comparison[1],-1)}</span>
+    </div>
     <section className="cost-hero">
       <div><p>{coverage?'Total estimated cost':'Estimated cost · partial coverage'}</p><strong>{priced.length?money(total):'—'}</strong>
-        {compared.length>0 && <span className={'cost-signal '+(delta>0?'cost-over':'')}>{delta>0?'↑ ':delta<0?'↓ ':''}{difference(delta)}</span>}
+        {compared.length>0 && <span className={'cost-signal '+(delta>0?'cost-over':'')}>{delta>0?'↑ ':delta<0?'↓ ':''}{difference(delta,label.toLowerCase())}</span>}
       </div>
       <div className="cost-hero-side">
-        <label>Billing month<select value={month} onChange={event=>setMonth(event.target.value)}>{Array.from({length:24},(_,i)=>offsetMonth(last,-i)).concat(initial<offsetMonth(last,-23)?[initial]:[]).map(p=><option key={p} value={p}>{fmt(p)}</option>)}</select></label>
         {compared.length>0 && <div className="cost-match">
           <small>{compared.map(row=>row.actual===undefined&&row.hotEnergy!==undefined?'Water heating':row.label).join(' + ')}</small>
-          {([['Used',comparableCost],['Expected',expected]] as const).map(([label,value])=><div key={label}><span>{label}</span><b>{money(value)}</b><progress aria-label={label} max={Math.max(1,expected,comparableCost)} value={value}/></div>)}
+          {([['Used',comparableCost],[label,expected]] as const).map(([label,value])=><div key={label}><span>{label}</span><b>{money(value)}</b><progress aria-label={label} max={Math.max(1,expected,comparableCost)} value={value}/></div>)}
         </div>}
       </div>
     </section>
@@ -48,17 +69,17 @@ export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:
       const lastReading=metric&&dashboard.manualWaterReadings.find(item=>item[metric]!==null);
       return <section className={'panel utility utility-'+index} key={row.label}>
       <h3>{row.label}</h3>
-      {row.cost===undefined?<><span className="utility-gap">—</span><small>{index===3?'Month needs a closing reading':row.expected!==undefined?number.format(row.expected)+' '+row.unit+' expected':'No full-month usage'}</small></>:<>
+      {row.cost===undefined?<><span className="utility-gap">—</span><small>{index===3?kind==='month'?'Month needs a closing reading':'Full period needs meter coverage':row.expected!==undefined?number.format(row.expected)+' '+row.unit+' expected':'No full-month usage'}</small></>:<>
         <strong>{money(row.cost)}</strong>
         <span>{row.actual===undefined?number.format(row.hotEnergy!)+' kWh · water heating':number.format(row.actual)+' '+row.unit}</span>
-        {row.expectedCost!==undefined ? <small className={row.cost>row.expectedCost?'over':'under'}>{difference(row.cost-row.expectedCost)}</small> :
-          index===3 && installment && <small>vs {money(installment.cents/100)} scheduled · {money(Math.abs(row.cost-installment.cents/100))} {row.cost>installment.cents/100?'over':'under'}</small>}
+        {row.expectedCost!==undefined ? <small className={row.cost>row.expectedCost?'over':'under'}>{difference(row.cost-row.expectedCost,label.toLowerCase())}</small> :
+          index===3 && kind==='month' && installment && <small>vs {money(installment.cents/100)} scheduled · {money(Math.abs(row.cost-installment.cents/100))} {row.cost>installment.cents/100?'over':'under'}</small>}
       </>}
       {metric && row.actual===undefined && (interval ? <span>{number.format(interval.volume)} m³ · {readingDate.format(interval.start)} – {readingDate.format(interval.end)}</span> :
         lastReading ? <span>{number.format(lastReading[metric]!)} m³ meter total · {readingDate.format(lastReading.recordedAt)} · <a href="#meters">Add next reading</a></span> : <a href="#meters">Add water reading</a>)}
       {index===1 && row.actual!==undefined && row.hotEnergy!==undefined && <span>{number.format(row.hotEnergy)} kWh water heating</span>}
     </section>})}</div>
-    <header className="usage-history-heading"><h2>Usage history</h2><div className="usage-key"><span>Usage</span><span>Expected</span></div></header>
+    <header className="usage-history-heading"><h2>Monthly usage history</h2><div className="usage-key"><span>Usage</span><span>Expected</span></div></header>
     <div className="utility-grid history-grid">{visibleCharts.map(item=>{
       const peak=Math.max(1,...item.points.flatMap(point=>[point.actual??0,point.expected??0]));
       return <section className="panel utility-history" key={item.label}><h3>{item.label} <small>{item.unit}</small></h3><div className="chart-reading">{item.points[5].actual!==undefined && <strong>{number.format(item.points[5].actual!)} {item.unit}</strong>}{item.points[5].expected!==undefined && <small>{number.format(item.points[5].expected!)} expected</small>}</div>
