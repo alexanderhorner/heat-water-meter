@@ -2,9 +2,11 @@ import type { Dashboard } from './model.ts';
 
 import { berlinMidnight, dayMs } from './calendar.ts';
 
+export interface MeterInterval {start:number;end:number;delta:number;rate:number}
+
 export type Meter = 'hotWater'|'coldWater'|'electricity';
 
-export function meterIntervals(dashboard:Dashboard, meter:Meter) {
+export function meterIntervals(dashboard:Dashboard, meter:Meter):MeterInterval[] {
   const identities = new Set(dashboard.eonReadings.map(row=>row.meter));
   const points = meter==='electricity'
     ? identities.size===1 ? dashboard.eonReadings.map(row=>[berlinMidnight(row.date),row.kwh] as const)
@@ -23,7 +25,7 @@ export function meterIntervals(dashboard:Dashboard, meter:Meter) {
   });
 }
 
-export function usageBetween(intervals: ReturnType<typeof meterIntervals>, start:number, end:number) {
+export function usageBetween(intervals: MeterInterval[], start:number, end:number) {
   let covered=0, usage=0;
   for (const interval of intervals) {
     const overlap=Math.min(end,interval.end)-Math.max(start,interval.start);

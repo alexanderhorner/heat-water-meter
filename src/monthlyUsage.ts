@@ -1,6 +1,8 @@
+import { meterCost } from './meterCosts.ts';
+import { meterIntervals } from './meterHistory.ts';
 import { berlinMidnight } from './calendar.ts';
 import { buildingPair, offsetMonth } from './insights.ts';
-import { electricityCost, reference } from './pricing.ts';
+import { reference } from './pricing.ts';
 import type { Dashboard, Reading } from './model.ts';
 
 const volume = /^m[³3]$|^m\^3$/i;
@@ -40,7 +42,7 @@ function median(values:number[]) {
 export function monthlyUsage(dashboard:Dashboard, readings:Reading[], month:string) {
   const prices=dashboard.prices ?? {};
   const heatRate=prices.heat?.perKwh ?? reference.heat;
-  const waterRate=prices.water?.perM3 ?? reference.water;
+  const electricityIntervals=meterIntervals(dashboard,'electricity');
   const meters=new Set(dashboard.eonReadings.map(row=>row.meter));
   const power=meters.size===1 ? dashboard.eonReadings.map(row=>({day:row.date,value:row.kwh})) :
     meters.size===0 ? dashboard.electricityReadings.map(row=>({time:row.recordedAt,value:row.kwh})) : [];
@@ -71,7 +73,10 @@ export function monthlyUsage(dashboard:Dashboard, readings:Reading[], month:stri
   const series=utilities.map((label,index)=>{
     const points=Array.from({length:6},(_,i)=>{
       const period=offsetMonth(month,i-5);
-      const electricityPrice=(value:number)=>electricityCost(prices,value,Date.parse(period+'-01'),Date.parse(offsetMonth(period,1)+'-01'));
+      const start=berlinMidnight(period+'-01'),end=berlinMidnight(offsetMonth(period,1)+'-01');
+      const electricityPrice=(value:number,measured=false)=>meterCost(prices,'electricity',start,end,value,measured?electricityIntervals:undefined);
+      const waterPrice=(value:number,measured=false)=>meterCost(prices,'water',start,end,value,
+        measured&&published(index===1?'hotWater':'coldWater',volume,period)===undefined?meterIntervals(dashboard,index===1?'hotWater':'coldWater'):undefined)!;
       const metric=index===1?'hotWater':'coldWater';
       const waterValue=(p:string)=>water(metric,p);
       const hotEnergy=index===1?kwh('hotWater',period):undefined;
@@ -79,13 +84,13 @@ export function monthlyUsage(dashboard:Dashboard, readings:Reading[], month:stri
       const compare=index===0?expected('heat',/^kwh$/i,heat,period):index===3?recent(electricity,period):expected(metric,volume,waterValue,period);
       const energyExpected=hotEnergy===undefined?undefined:expected('hotWater',/^kwh$/i,p=>kwh('hotWater',p),period);
       const hotRate=reference.hotWaterKwh*heatRate;
-      const price=(v:number)=>index===3?electricityPrice(v):v*(index===0?heatRate:waterRate+(index===1?hotRate:0));
+      const price=(v:number,measured=false)=>index===3?electricityPrice(v,measured):index===0?v*heatRate:waterPrice(v,measured)+(index===1?v*hotRate:0);
       const cost=actual===undefined ? (hotEnergy===undefined?undefined:hotEnergy*heatRate) :
-        index===1 && hotEnergy!==undefined ? actual*waterRate+hotEnergy*heatRate : price(actual);
+        index===1 && hotEnergy!==undefined ? waterPrice(actual,true)+hotEnergy*heatRate : price(actual,true);
       let expectedCost=compare===undefined?undefined:price(compare);
       if (index===1 && hotEnergy!==undefined) {
         expectedCost=energyExpected===undefined ? undefined : actual===undefined ? energyExpected*heatRate :
-          compare===undefined ? undefined : compare*waterRate+energyExpected*heatRate;
+          compare===undefined ? undefined : waterPrice(compare)+energyExpected*heatRate;
       }
       return {period,actual,expected:compare,cost,expectedCost,hotEnergy,energyExpected};
     });

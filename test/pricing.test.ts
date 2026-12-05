@@ -21,3 +21,16 @@ test('prices archived water and heat quantities without changing counts or dates
   const {pricedNotice}=await import('../src/pricing.ts');
   assert.equal(pricedNotice({}, {title:'Weekly report',kind:'weekly',body:'2 readings. Heating 100 kWh · Cold water 2 m³'}),'2 readings. Heating 100 kWh (≈ €11.58) · Cold water 2 m³ (≈ €9.54)');
 });
+
+test('rates follow the measured intervals and standing charges follow the Berlin calendar', async()=>{
+  const {meterCost}=await import('../src/meterCosts.ts');
+  const {berlinMidnight,dayMs}=await import('../src/calendar.ts');
+  const prices={electricity:[
+    {from:'2028-01-01',perKwh:.2,annualBase:366,source:'Fixture'},
+    {from:'2028-03-26',perKwh:.4,annualBase:366,source:'Fixture'},
+  ]};
+  const start=berlinMidnight('2028-03-25'), split=berlinMidnight('2028-03-26'), end=berlinMidnight('2028-03-27');
+  assert.equal(meterCost(prices,'electricity',start,end,100,[
+    {start,end:split,delta:80,rate:80}, {start:split,end,delta:20,rate:20*dayMs/(end-split)},
+  ]),26);
+});

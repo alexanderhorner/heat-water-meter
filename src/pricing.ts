@@ -4,6 +4,7 @@ export interface Prices {
   electricityBonus?: number;
   electricity?: { from: string; until?: string; perKwh: number; annualBase: number; source: string }[];
   heat?: { perKwh: number; source: string };
+  waterTariffs?: {from:string;until?:string;perM3:number;source:string}[];
   water?: { perM3: number; source: string };
 }
 export const reference = { electricity: .3797, heat: .1158, water: 2.06 + 2.71, hotWaterKwh: 1.163 * 45 };

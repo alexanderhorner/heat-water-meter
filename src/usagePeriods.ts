@@ -1,7 +1,8 @@
+import { meterCost } from './meterCosts.ts';
 import { addDays, berlinMidnight, dayMs } from './calendar.ts';
 import { meterIntervals, usageBetween } from './meterHistory.ts';
 import { monthlyUsage, utilities } from './monthlyUsage.ts';
-import { electricityCost, reference } from './pricing.ts';
+import { reference } from './pricing.ts';
 import { offsetMonth } from './insights.ts';
 import type { Dashboard, Reading } from './model.ts';
 
@@ -51,9 +52,10 @@ export function windowUsage(dashboard:Dashboard,readings:Reading[],kind:PeriodKi
   const prices=dashboard.prices??{};
   return utilities.map((_,i)=>{
     const meter=i===1?'hotWater':i===2?'coldWater':'electricity';
-    const actual=i===0?undefined:usageBetween(meterIntervals(dashboard,meter),a,b);
-    const cost=actual===undefined?undefined:i===3?electricityCost(prices,actual,a,b):
-      actual*((prices.water?.perM3??reference.water)+(i===1?reference.hotWaterKwh*(prices.heat?.perKwh??reference.heat):0));
+    const intervals=meterIntervals(dashboard,meter);
+    const actual=i===0?undefined:usageBetween(intervals,a,b);
+    const cost=actual===undefined?undefined:i===3?meterCost(prices,'electricity',a,b,actual,intervals):
+      meterCost(prices,'water',a,b,actual,intervals)!+(i===1?actual*reference.hotWaterKwh*(prices.heat?.perKwh??reference.heat):0);
     return {period:start.slice(0,7),actual,cost,expected:undefined,expectedCost:undefined,hotEnergy:undefined,energyExpected:undefined};
   });
 }

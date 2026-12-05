@@ -116,6 +116,7 @@ const rate = z.number().finite().nonnegative();
 const priceSchema = z.object({
   electricityBonus: rate.optional(),
   electricity: z.array(z.object({ from: z.iso.date(), until: z.iso.date().optional(), perKwh: rate, annualBase: rate, source:z.string() })).optional(),
+  waterTariffs: z.array(z.object({from:z.iso.date(),until:z.iso.date().optional(),perM3:rate,source:z.string()})).optional(),
   water: z.object({ perM3:rate, source:z.string() }).optional(),
   heat: z.object({ perKwh:rate, source:z.string() }).optional(),
 });
@@ -133,8 +134,8 @@ app.get('/api/dashboard', privateRoute, async (): Promise<Dashboard> => {
     eonSchedule: JSON.parse(getSetting(db, 'eon_schedule') ?? 'null') ?? undefined,
     eonPayments: JSON.parse(getSetting(db, 'eon_payments') ?? 'null') ?? undefined,
     readings: readings.filter((r) => r.role !== 'estimate' || !published.has(key(r))),
-    electricityReadings: electricityReadings(db, 10),
-    eonReadings: eonReadings(db, 40),
+    electricityReadings: electricityReadings(db),
+    eonReadings: eonReadings(db),
     manualWaterReadings: manualWaterReadings(db),
     notices: db.prepare('SELECT id,created_at AS createdAt,kind,title,body FROM notices ORDER BY created_at DESC LIMIT 60').all() as unknown as Notice[],
     scopes: db.prepare('SELECT id,label FROM scopes ORDER BY label').all() as Dashboard['scopes'],
