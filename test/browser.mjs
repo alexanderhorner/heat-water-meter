@@ -50,11 +50,11 @@ try {
  assert.match(await page.locator('.legend').innerText(), /BRUNATA estimates/);
  await page.getByText('View values').click();
  await page.locator('.chart').getByRole('cell',{name:'85 kWh'}).waitFor();
- assert.match(await page.locator('.range-stats').innerText(), /72.33 kWh/);
+ assert.match(await page.locator('.range-stats').innerText(), /72,33 kWh/);
  await page.getByRole('link',{name:'Monthly detail',exact:true}).click();
  assert.equal(await page.getByLabel('Reading month').inputValue(), '2026-10');
  await page.getByLabel('Reading month').selectOption('2026-11');
- assert.deepEqual(await page.locator('[aria-label="Monthly readings"] b').allTextContents(), ['96 kWh ≈ €11.12']);
+ assert.deepEqual(await page.locator('[aria-label="Monthly readings"] b').allTextContents(), ['96 kWh ≈ 11,12\u00a0€']);
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
  await page.setViewportSize({width:390,height:844});
  await page.getByRole('link',{name:'Meters',exact:true}).click();
@@ -63,14 +63,17 @@ try {
  await saveReadings.click();
  await page.getByText('Enter at least one meter reading.').waitFor();
  await page.getByLabel('Hot water meter').fill('12.345');
- await page.getByLabel('Cold water meter').fill('23.456');
  await saveReadings.click();
- await manual.getByText('12.345',{exact:true}).waitFor();
+ await page.getByText('Use a decimal comma', {exact:false}).waitFor();
+ await page.getByLabel('Hot water meter').fill('12,345');
+ await page.getByLabel('Cold water meter').fill('23,456');
+ await saveReadings.click();
+ await manual.getByText('12,345',{exact:true}).waitFor();
  await page.getByLabel('Cold water meter').fill('0');
  await saveReadings.click();
  await manual.getByText('0',{exact:true}).waitFor();
  await page.reload();
- await manual.getByText('23.456',{exact:true}).waitFor();
+ await manual.getByText('23,456',{exact:true}).waitFor();
  await manual.getByText('0',{exact:true}).waitFor();
  assert.equal((await page.request.post(base+'/api/manual-water-readings',{headers:{origin:base},data:{hotWater:-1}})).status(),400);
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
@@ -84,7 +87,7 @@ try {
  assert.equal((await page.request.post(base+'/api/electricity-readings',{headers:{origin:base},data:{kwh:1234.567}})).status(),201);
  await page.reload();
  const electricity = page.getByRole('table',{name:'Recent electricity meter readings'});
- await electricity.getByRole('cell',{name:'1,234.567',exact:true}).waitFor();
+ await electricity.getByRole('cell',{name:'1.234,567',exact:true}).waitFor();
  assert.equal((await page.request.post(base+'/api/electricity-readings',{headers:{origin:base},data:{kwh:-1}})).status(),400);
  await page.getByRole('link',{name:'Settings',exact:true}).click();
  await page.getByRole('heading',{name:'Source connection'}).waitFor();
@@ -179,9 +182,9 @@ try {
  await page.goto(base+'/#overview');
  await page.reload();
  await page.getByLabel('Billing month').selectOption('2026-12');
- await page.locator('.utility-1').getByText(/Measured · 2.25 m³/).waitFor();
+ await page.locator('.utility-1').getByText(/2,25 m³/).waitFor();
  await page.getByLabel('Billing month').selectOption('2026-10');
- await page.locator('.utility-1').getByText('€2.08 below expected').waitFor();
+ await page.locator('.utility-1').getByText(/2,08\s+€ below expected/).waitFor();
  await page.getByRole('heading',{name:'Water heating energy kWh'}).waitFor();
  await page.getByLabel('Period',{exact:true}).selectOption('week');
  await page.getByLabel('Week containing').fill('2026-10-12');
@@ -205,7 +208,7 @@ try {
  assert.equal(new URL(page.url()).hash,'#activity');
  await page.goto(base+'/#manual-water-title');
  await page.getByRole('heading',{name:'Manual water readings'}).waitFor();
- assert.match(await page.locator('.manual-water .range-stats').innerText(),/2.25 m³/);
+ assert.match(await page.locator('.manual-water .range-stats').innerText(),/2,25 m³/);
  assert.deepEqual(errors,[]);
  console.log('Verified passkeys, data protection, chart filters, manual water entry and persistence, archive download and service worker.');
 } finally {

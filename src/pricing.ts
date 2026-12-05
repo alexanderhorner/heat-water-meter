@@ -1,3 +1,5 @@
+import { money, quantity } from './format.ts';
+export { money } from './format.ts';
 import type { Reading } from './model.ts';
 
 export interface Prices {
@@ -8,9 +10,6 @@ export interface Prices {
   water?: { perM3: number; source: string };
 }
 export const reference = { electricity: .3797, heat: .1158, water: 2.06 + 2.71, hotWaterKwh: 1.163 * 45 };
-const eur = new Intl.NumberFormat('en-IE',{style:'currency',currency:'EUR'});
-export const money = (value:number) => eur.format(value);
-
 export function readingPrice(prices:Prices, row: Pick<Reading,'value'|'unit'|'metric'>) {
   const unit = row.unit.trim().toLowerCase();
   const heat = prices.heat?.perKwh ?? reference.heat;
@@ -50,7 +49,8 @@ export function pricedNotice(prices:Prices,notice:{title:string;body:string;kind
   if (notice.kind==='anomaly') metric=identify(notice.title);
   return notice.body.replace(/\b(Heating|Hot water|Cold water)\b|\b(\d[\d,]*(?:\.\d+)?) (kWh|m³)(?![\w/])/gi,(match,label:string,value:string,unit:string)=>{
     if (label) { metric=identify(label); return match; }
-    const estimate=readingPrice(prices,{metric,value:Number(value.replaceAll(',','')),unit});
-    return estimate ? match+' ('+estimate+')' : match;
+    const numeric=Number(value.replaceAll(',',''));
+    const estimate=readingPrice(prices,{metric,value:numeric,unit});
+    return quantity.format(numeric)+' '+unit+(estimate?' ('+estimate+')':'');
   });
 }

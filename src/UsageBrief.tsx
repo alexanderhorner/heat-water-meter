@@ -1,13 +1,13 @@
-import { electricityCost, money } from './pricing';
+import { money, quantity as number } from './format';
+import { meterCost } from './meterCosts';
+import { berlinMidnight } from './calendar';
 import type { Dashboard } from './model';
-
-const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 
 export function Power({dashboard, detail=false}: {dashboard: Dashboard; detail?:boolean}) {
   const meters = new Map<string, {time:number; value:number}[]>();
   for (const row of dashboard.eonReadings) {
     const points = meters.get(row.meter) ?? [];
-    points.push({time:Date.parse(row.date), value:row.kwh});
+    points.push({time:berlinMidnight(row.date), value:row.kwh});
     meters.set(row.meter, points);
   }
   if (!meters.size && dashboard.electricityReadings.length) meters.set('Local meter', dashboard.electricityReadings.map(r => ({time:r.recordedAt,value:r.kwh})));
@@ -22,13 +22,13 @@ export function Power({dashboard, detail=false}: {dashboard: Dashboard; detail?:
       const intervals = history.slice(1).map(([time,value],i) => {
         const [start, before] = history[i];
         const delta = value-before;
-        return {start,time,delta,cost:electricityCost(dashboard.prices??{},delta,start,time),rate:delta/((time-start)/86400000)};
+        return {start,time,delta,cost:meterCost(dashboard.prices??{},'electricity',start,time,delta),rate:delta/((time-start)/86400000)};
       });
       const latest = intervals.at(-1);
       const prior = intervals.at(-2);
       const recent = intervals.slice(-6);
       const maximum = Math.max(.001,...recent.filter(item=>item.rate>=0).map(item=>item.rate));
-      const date = (time:number) => new Date(time).toLocaleDateString('en-GB',{timeZone:'UTC'});
+      const date = (time:number) => new Date(time).toLocaleDateString('en-GB',{timeZone:'Europe/Berlin'});
       return <div key={meter}>{meters.size > 1 && <h3>{meter}</h3>}{latest && latest.rate >= 0 ? <>
         <strong className="brief-number">{number.format(latest.delta)} <small>kWh</small></strong>
         {latest.cost!==undefined && <small className="cost">≈ {money(latest.cost)} for this interval · {money(latest.cost*86400000/(latest.time-latest.start))}/day</small>}

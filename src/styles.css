@@ -187,3 +187,4 @@ table caption {text-align:left;font-weight:650;margin-top:8px}.brief-panel .tabl
 .utility .benchmark-source {display:block;margin-top:3px;font-size:.74rem}
 .usage-key .key-previous::before {background:#7d7aab}
 .usage-key .key-target::before {width:12px;height:2px;vertical-align:middle;background:#9b7840}
+.cost-hero strong.cost-unavailable {font-size:clamp(1.7rem,4vw,2.7rem);line-height:1.15}

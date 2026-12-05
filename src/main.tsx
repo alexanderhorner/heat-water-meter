@@ -1,7 +1,10 @@
+import { quantity as amount, volume, meterTotal as meterAmount, parseMeterInput } from './format';
+import { berlinMidnight } from './calendar';
+import { meterCost } from './meterCosts';
 import { CostOverview } from './CostOverview';
 import { EonBalance } from './EonBalance';
 import { Pricing, PriceNotes, useReadingPrice } from './PriceNotes';
-import { electricityCost, money, pricedNotice } from './pricing';
+import { money, pricedNotice } from './pricing';
 import { Power } from "./UsageBrief";
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -14,7 +17,6 @@ import type { Dashboard, EonStatus, Reading } from './model.ts';
 import { buildingPair, offsetMonth, waterIntervals } from './insights.ts';
 import './styles.css';
 
-const amount = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const stamp = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Berlin' });
 const monthLabel = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const shortMonth = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' });
@@ -200,8 +202,6 @@ function difference(value: number, baseline: number, unit: string) {
   return magnitude + (value > baseline ? ' higher' : ' lower');
 }
 
-const meterAmount = new Intl.NumberFormat('en', { maximumSignificantDigits: 21 });
-
 function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manualWaterReadings']; onSave: () => void }) {
   const price = useReadingPrice();
   const [submissionId,setSubmissionId] = useState(()=>crypto.randomUUID());
@@ -216,7 +216,7 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
     const hot = data.get('hotWater');
     const cold = data.get('coldWater');
     const time = String(data.get('recordedAt')??'');
-    if (hot === '' && cold === '') {
+    if (!String(hot??'').trim() && !String(cold??'').trim()) {
       setFeedback({ text: 'Enter at least one meter reading.', error: true });
       return;
     }
@@ -225,8 +225,8 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
     try {
       await api('manual-water-readings', 'POST', {
         submissionId, replaces:replace?.id, recordedAt:time ? new Date(time).getTime() : undefined,
-        hotWater: hot === '' ? undefined : Number(hot),
-        coldWater: cold === '' ? undefined : Number(cold),
+        hotWater: parseMeterInput(hot),
+        coldWater: parseMeterInput(cold),
       });
       form.reset();
       setSubmissionId(crypto.randomUUID());
@@ -245,8 +245,8 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
     <h2 id="manual-water-title">Manual water readings</h2>
     <p>Enter the total shown on either meter.</p>
     <form key={replace?.id??0} onSubmit={save}>
-      <label>Hot water meter (m³)<input name="hotWater" defaultValue={replace?.hotWater??undefined} type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
-      <label>Cold water meter (m³)<input name="coldWater" defaultValue={replace?.coldWater??undefined} type="number" inputMode="decimal" min="0" step="any" disabled={busy} /></label>
+      <label>Hot water meter (m³)<input name="hotWater" defaultValue={replace?.hotWater==null?undefined:meterAmount.format(replace.hotWater).replaceAll('.','')} type="text" inputMode="decimal" placeholder="0,000" disabled={busy} /></label>
+      <label>Cold water meter (m³)<input name="coldWater" defaultValue={replace?.coldWater==null?undefined:meterAmount.format(replace.coldWater).replaceAll('.','')} type="text" inputMode="decimal" placeholder="0,000" disabled={busy} /></label>
       <label>Reading time (optional, local)<input name="recordedAt" type="datetime-local" step="1" disabled={busy}/></label>
       {replace && <button type="button" onClick={()=>setReplace(undefined)}>Cancel correction</button>}
       <button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : replace ? 'Save correction' : 'Save readings'}</button>
@@ -254,7 +254,7 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
     {feedback && <p className={feedback.error ? 'error' : undefined} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
     {readings.length>0 && <dl className="range-stats">{(['hotWater','coldWater'] as const).map(metric=>{
       const interval = waterIntervals(readings,metric)[0];
-      return <div key={metric}><dt>{metric==='hotWater'?'Hot':'Cold'} water consumed</dt><dd>{interval ? meterAmount.format(interval.volume)+' m³ · '+price({metric,unit:'m³',value:interval.volume}):'—'}</dd><small>{interval ? when(interval.start)+' – '+when(interval.end) : 'Needs two comparable readings'}</small></div>;
+      return <div key={metric}><dt>{metric==='hotWater'?'Hot':'Cold'} water consumed</dt><dd>{interval ? volume.format(interval.volume)+' m³ · '+price({metric,unit:'m³',value:interval.volume}):'—'}</dd><small>{interval ? when(interval.start)+' – '+when(interval.end) : 'Needs two comparable readings'}</small></div>;
     })}</dl>}
     {readings.length > 0 && <ul className="reading-cards" aria-label="Recent manual water readings">
       {readings.map(row=><li key={row.id}><time dateTime={new Date(row.recordedAt).toISOString()}>{when(row.recordedAt)}</time>
@@ -428,7 +428,7 @@ function ElectricityReadings({ readings, imported, prices }: { prices:Dashboard[
     const current=points.filter(p=>p.time===time);
     const before=points.filter(p=>p.time<time).sort((a,b)=>b.time-a.time)[0];
     if (!before || current.some(p=>p.value!==value) || points.some(p=>p.time===before.time && p.value!==before.value)) return '—';
-    const cost=electricityCost(prices??{},value-before.value,before.time,time);
+    const cost=meterCost(prices??{},'electricity',before.time,time,value-before.value);
     return cost===undefined?'—':'≈ '+money(cost);
   }
   return <section className="panel manual-water" aria-labelledby="electricity-title">
@@ -436,7 +436,7 @@ function ElectricityReadings({ readings, imported, prices }: { prices:Dashboard[
     {imported.length > 0 && <div className="table-scroll"><table aria-label="Readings imported from E.ON">
       <thead><tr><th scope="col">E.ON reading date</th><th scope="col">Meter total (kWh)</th><th scope="col">Interval cost</th><th scope="col">Reason</th></tr></thead>
       <tbody>{imported.map((row) => <tr key={JSON.stringify([row.meter, row.date, row.kwh, row.reason])}>
-        <td><time dateTime={row.date}>{eonDate.format(new Date(row.date))}</time></td><td>{meterAmount.format(row.kwh)}</td><td>{intervalPrice(imported.filter(p=>p.meter===row.meter).map(p=>({time:Date.parse(p.date),value:p.kwh})),Date.parse(row.date),row.kwh)}</td><td>{row.reason}</td>
+        <td><time dateTime={row.date}>{eonDate.format(new Date(row.date))}</time></td><td>{meterAmount.format(row.kwh)}</td><td>{intervalPrice(imported.filter(p=>p.meter===row.meter).map(p=>({time:berlinMidnight(p.date),value:p.kwh})),berlinMidnight(row.date),row.kwh)}</td><td>{row.reason}</td>
       </tr>)}</tbody>
     </table></div>}
     <div className="actions"><EonLink url={eonMeterUrl}>Enter Zählerstand on E.ON</EonLink></div>
