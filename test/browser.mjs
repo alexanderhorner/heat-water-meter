@@ -181,8 +181,17 @@ try {
  await page.getByLabel('Billing month').selectOption('2026-10');
  await page.locator('.utility-1').getByText('€2.08 below expected').waitFor();
  await page.getByRole('heading',{name:'Water heating energy kWh'}).waitFor();
+ await page.getByLabel('Period',{exact:true}).selectOption('week');
+ await page.getByLabel('Week containing').fill('2026-10-12');
+ await page.getByLabel('Compare with').selectOption('year');
+ await page.getByRole('img',{name:'kWh/day by meter reading interval'}).waitFor();
+ await page.getByLabel('Period',{exact:true}).selectOption('year');
+ await page.getByLabel('Calendar year').waitFor();
+ await page.getByLabel('Period',{exact:true}).selectOption('month');
+ await page.getByLabel('Compare with').selectOption('expected');
+
  await page.getByText('Estimated cost · partial coverage').waitFor();
- assert.match(await page.locator('.utility').filter({has:page.getByRole('heading',{name:'Electricity',exact:true})}).innerText(),/Month needs a closing reading/);
+ assert.match(await page.locator('.utility').filter({has:page.getByRole('heading',{name:'Electricity',exact:true})}).innerText(),/Needs readings on both sides of month/);
  await page.getByRole('link',{name:'Trends',exact:true}).click();
  await page.getByRole('link',{name:'Electricity',exact:true}).click();
  await page.getByText('Reading intervals',{exact:true}).click();

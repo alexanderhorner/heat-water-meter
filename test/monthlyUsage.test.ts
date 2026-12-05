@@ -15,3 +15,13 @@ test('aligns calendar periods and matches ISO weekdays for year-over-year weeks'
   assert.deepEqual(comparisonWindow('week','2026-03-23','year'),['2025-03-24','2025-03-31']);
   assert.deepEqual(comparisonWindow('year','2026-01-01','previous'),['2025-01-01','2026-01-01']);
 });
+
+test('keeps internal signed error and bounds for allocated meter use',async()=>{
+  const {meterDiagnostics}=await import('../src/expectations.ts');
+  const day=86400000;
+  const intervals=[{start:0,end:day,delta:2,rate:2},{start:day,end:2*day,delta:6,rate:6}];
+  const result=meterDiagnostics(intervals,0,2*day);
+  assert.deepEqual(result.allocation,{count:1,mae:2,bias:2});
+  assert.deepEqual(result.forecast,{count:1,mae:4,bias:-4});
+  assert.deepEqual(meterDiagnostics(intervals,day/2,2*day).bounds,{lower:6,upper:8,estimate:7});
+});

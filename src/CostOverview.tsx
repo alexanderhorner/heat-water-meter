@@ -25,7 +25,8 @@ export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:
   const comparison=compare==='expected'?undefined:comparisonWindow(kind,window[0],compare);
   const prior=comparison&&windowUsage(dashboard,readings,kind,comparison);
   const label=compare==='expected'?'Expected':compare==='previous'?'Previous period':'Last year';
-  const series=monthlyUsage(dashboard,readings,month);
+  const historyMonth=[last,addDays(window[1],-1).slice(0,7)].sort()[0];
+  const series=monthlyUsage(dashboard,readings,historyMonth);
   const selected=windowUsage(dashboard,readings,kind,window);
   const rows=series.map((item,i)=>{
     const row=selected[i], before=prior?.[i];
@@ -46,10 +47,10 @@ export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:
   const visibleCharts=charts.filter(item=>(item.label==='Heating'||item.label==='Water heating energy') && item.points.some(point=>point.actual!==undefined || point.expected!==undefined));
   return <div className="cost-overview">
     <div className="period-controls">
-      <label>Period<select value={kind} onChange={event=>setKind(event.target.value as PeriodKind)}><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option></select></label>
+      <label>Period<select aria-label="Period" value={kind} onChange={event=>setKind(event.target.value as PeriodKind)}><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option></select></label>
       {kind==='month'? <label>Billing month<select value={month} onChange={event=>setMonth(event.target.value)}>{Array.from({length:24},(_,i)=>offsetMonth(last,-i)).concat(initial<offsetMonth(last,-23)?[initial]:[]).map(p=><option key={p} value={p}>{fmt(p)}</option>)}</select></label> :
         <label>{kind==='week'?'Week containing':'Calendar year'}<input type={kind==='week'?'date':'number'} value={kind==='week'?position:position.slice(0,4)} min={kind==='year'?2000:undefined} max={kind==='week'?berlinDay.format(new Date()):Number(current.slice(0,4))} onChange={event=>{const value=event.target.value;if(kind==='week'&&value)setPosition(value);if(kind==='year'&&/^\d{4}$/.test(value)&&Number(value)>=2000&&Number(value)<=Number(current.slice(0,4)))setPosition(value+'-01-01');}}/></label>}
-      <label>Compare with<select value={compare} onChange={event=>setCompare(event.target.value as typeof compare)}><option value="expected">Expected use</option><option value="previous">Previous {kind}</option><option value="year">Year over year</option></select></label>
+      <label>Compare with<select aria-label="Compare with" value={compare} onChange={event=>setCompare(event.target.value as typeof compare)}><option value="expected">Expected use</option><option value="previous">Previous {kind}</option><option value="year">Year over year</option></select></label>
       <span>{window[0]} – {addDays(window[1],-1)}{comparison&&' vs '+comparison[0]+' – '+addDays(comparison[1],-1)}</span>
     </div>
     <section className="cost-hero">
@@ -70,19 +71,19 @@ export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:
       const lastReading=metric&&dashboard.manualWaterReadings.find(item=>item[metric]!==null);
       return <section className={'panel utility utility-'+index} key={row.label}>
       <h3>{row.label}</h3>
-      {row.cost===undefined?<><span className="utility-gap">—</span><small>{index===3?kind==='month'?'Month needs a closing reading':'Full period needs meter coverage':row.expected!==undefined?number.format(row.expected)+' '+row.unit+' expected':'No full-month usage'}</small></>:<>
+      {row.cost===undefined?<><span className="utility-gap">—</span><small>{index===3?kind==='month'?'Needs readings on both sides of month':'Full period needs meter coverage':row.expected!==undefined?number.format(row.expected)+' '+row.unit+' expected':'No full-month usage'}</small></>:<>
         <strong>{money(row.cost)}</strong>
         <span>{row.actual===undefined?number.format(row.hotEnergy!)+' kWh · water heating':number.format(row.actual)+' '+row.unit}</span>
-        {row.expectedCost!==undefined ? <small className={row.cost>row.expectedCost?'over':'under'}>{difference(row.cost-row.expectedCost,label.toLowerCase())}</small> :
+        {row.expectedCost!==undefined ? <small className={row.cost>row.expectedCost?'over':'under'}>{difference(row.cost-row.expectedCost,label.toLowerCase())}{compare==='expected'&&row.source&&<span className="benchmark-source">{row.source}</span>}</small> :
           index===3 && kind==='month' && installment && <small>vs {money(installment.cents/100)} scheduled · {money(Math.abs(row.cost-installment.cents/100))} {row.cost>installment.cents/100?'over':'under'}</small>}
       </>}
-      {metric && row.actual===undefined && (interval ? <span>{number.format(interval.volume)} m³ · {readingDate.format(interval.start)} – {readingDate.format(interval.end)}</span> :
+      {metric && row.actual===undefined && (interval ? <span>Latest interval · {number.format(interval.volume)} m³ · {readingDate.format(interval.start)} – {readingDate.format(interval.end)}</span> :
         lastReading ? <span>{number.format(lastReading[metric]!)} m³ meter total · {readingDate.format(lastReading.recordedAt)} · <a href="#meters">Add next reading</a></span> : <a href="#meters">Add water reading</a>)}
       {index===1 && row.actual!==undefined && row.hotEnergy!==undefined && <span>{number.format(row.hotEnergy)} kWh water heating</span>}
     </section>})}</div>
-    <header className="usage-history-heading"><h2>Meter usage</h2><div className="usage-key"><span>Selected period</span>{comparison&&<span>Comparison</span>}</div></header>
+    <header className="usage-history-heading"><h2>Meter usage</h2><div className="usage-key"><span>Selected period</span><span className={comparison?'key-previous':'key-target'}>{comparison?'Comparison':'Expected'}</span></div></header>
     <div className="utility-grid history-grid">{(['hotWater','coldWater','electricity'] as const).map(meter=>
-      <MeterLines key={meter} dashboard={dashboard} meter={meter} start={berlinMidnight(window[0])} end={berlinMidnight(window[1])} prior={comparison&&[berlinMidnight(comparison[0]),berlinMidnight(comparison[1])]}/>
+      <MeterLines key={meter} dashboard={dashboard} meter={meter} start={berlinMidnight(window[0])} end={berlinMidnight(window[1])} prior={comparison&&[berlinMidnight(comparison[0]),berlinMidnight(comparison[1])]} expected={compare==='expected'?rows[meter==='hotWater'?1:meter==='coldWater'?2:3].expected:undefined}/>
     )}</div>
     <header className="usage-history-heading"><h2>Monthly usage history</h2><div className="usage-key"><span>Usage</span><span>Expected</span></div></header>
     <div className="utility-grid history-grid">{visibleCharts.map(item=>{
@@ -93,6 +94,7 @@ export function CostOverview({dashboard,readings}:{dashboard:Dashboard;readings:
       </section>;
     })}</div>
     {visibleCharts.length===0 && <p className="empty">No full-month readings in this range.</p>}
-    <details className="price-notes"><summary>Periods and expectations</summary><p>Closed calendar months. Meter estimates require readings covering the entire month and allocate usage between readings by day. Heating uses the building benchmark or the same month last year. Water heating uses the building benchmark where available. Water volume and electricity can use recent comparable months. Fixed electricity charges are included.</p></details>
+    <details className="price-notes"><summary>Benchmark sources</summary><p>Building averages and weather adjustment come from BRUNATA. Household references use 1,200 kWh/year for electricity without electric hot water, 11 m³/year for hot water, and 126 L/day total water minus hot water. KfW 40 describes primary energy relative to a reference building.</p>
+    <p><a href="https://www.stromspiegel.de/strom-sparen-stromspartipps/stromverbrauch-singlehaushalt/">Stromspiegel</a> · <a href="https://www.co2online.de/co2online/Multimedia/Publikationen/Warmwasserspiegel_2024_Flyer.pdf">Warmwasserspiegel</a> · <a href="https://www.umweltbundesamt.de/daten/private-haushalte-konsum/wohnen/wassernutzung-privater-haushalte">Water use</a> · <a href="https://www.kfw.de/inlandsfoerderung/Privatpersonen/Neubau/Das-Effizienzhaus/">KfW 40</a></p></details>
   </div>;
 }

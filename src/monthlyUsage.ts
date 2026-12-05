@@ -1,3 +1,4 @@
+import { householdUsage, householdSource, meterDiagnostics } from './expectations.ts';
 import { meterCost } from './meterCosts.ts';
 import { meterIntervals } from './meterHistory.ts';
 import { berlinMidnight } from './calendar.ts';
@@ -64,11 +65,12 @@ export function monthlyUsage(dashboard:Dashboard, readings:Reading[], month:stri
   const expected=(metric:'heat'|'hotWater'|'coldWater',unit:RegExp,get:(period:string)=>number|undefined,period:string)=>{
     const pair=buildingPair(readings,metric,period,true);
     if (pair) {
-      if (!pair.weatherAdjusted && unit.test(pair.average.unit.trim())) return pair.average.value;
+      if (!pair.weatherAdjusted && unit.test(pair.average.unit.trim())) return {value:pair.average.value,source:'Building average'};
       const actual=get(period);
-      if ((metric==='heat' || (metric==='hotWater' && unit.test('kWh') && /kwh/i.test(pair.average.unit))) && actual!==undefined && pair.own.value>0) return actual*pair.average.value/pair.own.value;
+      if ((metric==='heat' || (metric==='hotWater' && unit.test('kWh') && /kwh/i.test(pair.average.unit))) && actual!==undefined && pair.own.value>0) return {value:actual*pair.average.value/pair.own.value,source:pair.weatherAdjusted?'Weather-adjusted building':'Building average'};
     }
-    return metric==='heat'?get(offsetMonth(period,-12)):recent(get,period);
+    const value=metric==='heat'?get(offsetMonth(period,-12)):recent(get,period);
+    return value===undefined?undefined:{value,source:metric==='heat'?'Same month last year':'Recent usage median'};
   };
   const series=utilities.map((label,index)=>{
     const points=Array.from({length:6},(_,i)=>{
@@ -81,8 +83,16 @@ export function monthlyUsage(dashboard:Dashboard, readings:Reading[], month:stri
       const waterValue=(p:string)=>water(metric,p);
       const hotEnergy=index===1?kwh('hotWater',period):undefined;
       const actual=index===0?heat(period):index===3?electricity(period):waterValue(period);
-      const compare=index===0?expected('heat',/^kwh$/i,heat,period):index===3?recent(electricity,period):expected(metric,volume,waterValue,period);
-      const energyExpected=hotEnergy===undefined?undefined:expected('hotWater',/^kwh$/i,p=>kwh('hotWater',p),period);
+      const meter=index===3?'electricity':metric;
+      const electricityBaseline=index===3?recent(electricity,period):undefined;
+      const benchmark=index===0?expected('heat',/^kwh$/i,heat,period):
+        index===3 ? (electricityBaseline===undefined?undefined:{value:electricityBaseline,source:'Recent usage median'}) :
+        expected(metric,volume,waterValue,period);
+      const volumeBenchmark=benchmark??(index===0?undefined:{value:householdUsage(meter,start,end),source:householdSource[meter]});
+      const compare=volumeBenchmark?.value;
+      const energyBenchmark=hotEnergy===undefined?undefined:expected('hotWater',/^kwh$/i,p=>kwh('hotWater',p),period);
+      const energyExpected=energyBenchmark?.value;
+      const diagnostics=index===0?undefined:meterDiagnostics(index===3?electricityIntervals:meterIntervals(dashboard,metric),start,end);
       const hotRate=reference.hotWaterKwh*heatRate;
       const price=(v:number,measured=false)=>index===3?electricityPrice(v,measured):index===0?v*heatRate:waterPrice(v,measured)+(index===1?v*hotRate:0);
       const cost=actual===undefined ? (hotEnergy===undefined?undefined:hotEnergy*heatRate) :
@@ -92,7 +102,10 @@ export function monthlyUsage(dashboard:Dashboard, readings:Reading[], month:stri
         expectedCost=energyExpected===undefined ? undefined : actual===undefined ? energyExpected*heatRate :
           compare===undefined ? undefined : waterPrice(compare)+energyExpected*heatRate;
       }
-      return {period,actual,expected:compare,cost,expectedCost,hotEnergy,energyExpected};
+      const source=index===1&&hotEnergy!==undefined
+        ? actual===undefined ? energyBenchmark?.source : [volumeBenchmark?.source,energyBenchmark?.source].filter(Boolean).join(' + ')
+        : volumeBenchmark?.source;
+      return {period,actual,expected:compare,cost,expectedCost,hotEnergy,energyExpected,source,diagnostics};
     });
     return {label,unit:index===1||index===2?'m³':'kWh',points};
   });

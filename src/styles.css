@@ -184,3 +184,6 @@ table caption {text-align:left;font-weight:650;margin-top:8px}.brief-panel .tabl
 .reading-cards li>div,.reading-cards article>div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;margin-top:7px}
 .reading-cards span,.reading-cards time {font-size:.84rem;color:var(--muted)}
 .reading-cards button {margin-top:8px}
+.utility .benchmark-source {display:block;margin-top:3px;font-size:.74rem}
+.usage-key .key-previous::before {background:#7d7aab}
+.usage-key .key-target::before {width:12px;height:2px;vertical-align:middle;background:#9b7840}
