@@ -145,7 +145,6 @@ app.get('/api/dashboard', privateRoute, async (): Promise<Dashboard> => {
 });
 const manualWaterSchema = z.object({
   submissionId: z.uuid().optional(),
-  recordedAt: z.number().int().min(0).optional(),
   replaces: z.number().int().positive().optional(),
   hotWater: z.number().nonnegative().optional(),
   coldWater: z.number().nonnegative().optional(),
@@ -153,15 +152,14 @@ const manualWaterSchema = z.object({
 app.post('/api/manual-water-readings', privateRoute, async (request, reply) => {
   const parsed = manualWaterSchema.safeParse(request.body);
   if (!parsed.success) return reply.code(400).send({ error: 'Enter a valid, non-negative reading for at least one water meter.' });
-  const { hotWater, coldWater, submissionId, recordedAt, replaces } = parsed.data;
+  const { hotWater, coldWater, submissionId, replaces } = parsed.data;
   const now = Date.now();
-  if (recordedAt !== undefined && recordedAt > now) return reply.code(400).send({error:'Enter a reading time in the past.'});
   const result = transaction(db, () => {
     const saved = submissionId && db.prepare('SELECT reading_id FROM water_submissions WHERE submission_id=?').get(submissionId);
     if (saved) return 200;
     const original = replaces ? db.prepare('SELECT recorded_at FROM manual_water_readings WHERE id=? AND id NOT IN (SELECT replaces FROM water_submissions WHERE replaces IS NOT NULL)').get(replaces) : undefined;
     if (replaces && !original) return 409;
-    const row = db.prepare('INSERT INTO manual_water_readings (recorded_at, hot_water, cold_water) VALUES (?, ?, ?)').run(recordedAt ?? original?.recorded_at ?? now, hotWater ?? null, coldWater ?? null);
+    const row = db.prepare('INSERT INTO manual_water_readings (recorded_at, hot_water, cold_water) VALUES (?, ?, ?)').run(original?.recorded_at ?? now, hotWater ?? null, coldWater ?? null);
     db.prepare('INSERT INTO water_submissions VALUES (?,?,?,?)').run(row.lastInsertRowid,submissionId??null,now,replaces??null);
     return 201;
   });

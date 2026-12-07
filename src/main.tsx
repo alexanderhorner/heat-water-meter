@@ -221,7 +221,6 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
     const data = new FormData(form);
     const hot = data.get('hotWater');
     const cold = data.get('coldWater');
-    const time = String(data.get('recordedAt')??'');
     if (!String(hot??'').trim() && !String(cold??'').trim()) {
       setFeedback({ text: 'Enter at least one meter reading.', error: true });
       return;
@@ -230,7 +229,7 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
     setFeedback(undefined);
     try {
       await api('manual-water-readings', 'POST', {
-        submissionId, replaces:replace?.id, recordedAt:time ? new Date(time).getTime() : undefined,
+        submissionId, replaces:replace?.id,
         hotWater: parseMeterInput(hot),
         coldWater: parseMeterInput(cold),
       });
@@ -253,7 +252,6 @@ function ManualWaterReadings({ readings, onSave }: { readings: Dashboard['manual
     <form key={replace?.id??0} onSubmit={save}>
       <label>Hot water meter (m³)<input name="hotWater" defaultValue={replace?.hotWater==null?undefined:meterAmount.format(replace.hotWater).replaceAll('.','')} type="text" inputMode="decimal" placeholder="0,000" disabled={busy} /></label>
       <label>Cold water meter (m³)<input name="coldWater" defaultValue={replace?.coldWater==null?undefined:meterAmount.format(replace.coldWater).replaceAll('.','')} type="text" inputMode="decimal" placeholder="0,000" disabled={busy} /></label>
-      <label>Reading time (optional, local)<input name="recordedAt" type="datetime-local" step="1" disabled={busy}/></label>
       {replace && <button type="button" onClick={()=>setReplace(undefined)}>Cancel correction</button>}
       <button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : replace ? 'Save correction' : 'Save readings'}</button>
     </form>
